@@ -1,0 +1,195 @@
+{
+  "schema": "kn1012-agent-contract-v1",
+  "status": "DOCUMENTED_LOCAL_ACCEPTANCE_NOT_CI",
+  "as_of": "2026-12-15",
+  "applicability": {
+    "model": "Keenetic KN-1012",
+    "tested_firmware": "5.1.10 (5.01.C.10.0-0)",
+    "platform": "MT7981 / aarch64",
+    "nand_data_only_bytes": 268435456,
+    "nand_raw_with_oob_bytes": 285212672,
+    "flash_id": "efaa22",
+    "page_data_bytes": 2048,
+    "page_oob_bytes": 128,
+    "erase_data_bytes": 131072,
+    "ram_mib": 512,
+    "expected_opkg_arch": "aarch64-3.10_kn",
+    "limitations": "Do not assume the same format, geometry, profile, package ABI or acceptance for another model or firmware."
+  },
+  "start_here": [
+    "Read this contract and the local IMAGE-USAGE.json for the selected checkpoint.",
+    "Read existing runner and local helper entrypoints before changing code.",
+    "If the private archive is inaccessible, use the local manifest and this public contract. Do not spend retries on private repository access.",
+    "For an already accepted checkpoint, verify hashes and use copies. Do not re-run the entire initial provisioning pipeline."
+  ],
+  "authorization": {
+    "execute": "Explicit owner scope, test budget and image provenance required. Documentation is not an execution GO.",
+    "legal": "Owner consent and country selection required; no automated consent unless explicitly authorized.",
+    "physical": "No physical router mutations, new dump extraction, transfer, publication, merge or release without separate owner GO."
+  },
+  "protected": {
+    "never_commit": [
+      "NAND and USB image bytes",
+      "credentials and auth material",
+      "device identifiers and certificates",
+      "raw running-config, console logs and browser profiles",
+      "local host paths and private topology in public docs"
+    ],
+    "network": "Physical-derived images offline only; no external routes, production LAN bridge, Internet, cloud registration, identity manipulation or license bypass.",
+    "baseline": "Original and accepted NAND/USB pair immutable; working copies mode 0600, checkpoint mode 0400. Permissions alone do not isolate agents sharing a UID."
+  },
+  "local_manifest": {
+    "filename": "IMAGE-USAGE.json",
+    "required_fields": [
+      "schema",
+      "checkpoint.dir",
+      "checkpoint.nand.file",
+      "checkpoint.nand.sha256",
+      "checkpoint.nand.size",
+      "checkpoint.usb.file",
+      "checkpoint.usb.sha256",
+      "checkpoint.usb.size",
+      "image.model",
+      "image.firmware",
+      "launch.qemu",
+      "launch.qemu_sha256",
+      "launch.preset",
+      "launch.isolated_wrapper",
+      "launch.python_helper",
+      "launch.cold_verify",
+      "launch.stop_and_checkpoint",
+      "reuse_scripts",
+      "verification_markers"
+    ],
+    "additional_for_new_import": [
+      "source_provenance",
+      "geometry_and_image_format",
+      "profile_and_source_ref",
+      "mirror_lock_ref",
+      "owner_approved_scope",
+      "known_deviations"
+    ],
+    "credentials": "Local files only; references are not password values. No cloud output or Git storage of credential material."
+  },
+  "workflow": [
+    {
+      "id": "INTAKE",
+      "when": "new image or changed input",
+      "action": "Record model, firmware, geometry, provenance, format, length and SHA256. Use approved local source. Preserve original; verify the profile, QEMU version/hash, and local mirror lock. Never substitute another model's NAND."
+    },
+    {
+      "id": "RESTORE",
+      "when": "existing checkpoint",
+      "action": "Verify both NAND and USB digests against the approved manifest and validate runner inputs; clone each to a fresh writable run directory. Reuse accepted tooling and dependencies; do not reinstall Entware."
+    },
+    {
+      "id": "ISOLATE",
+      "action": "Use existing fail-closed isolated wrapper and verify actual QEMU arguments, loopback-only namespace and absent IPv4/IPv6 external routes. WAN offline, LAN user, no bridging. Start local mirror inside isolated namespace. Do not change host security."
+    },
+    {
+      "id": "BOOT",
+      "action": "Start one QEMU process per run; require NMBM attachment, Linux and system ready, then poll HTTP/SSH readiness separately. Preserve local evidence and source hashes."
+    },
+    {
+      "id": "SETUP",
+      "when": "only if necessary",
+      "action": "On an approved disposable copy only, use native setup/reset, legal consent and country selection. CLI EULA alone did not clear the Web prompt; EULA and DPN were confirmed by owner. No wizard is expected if component intentionally absent. Do not infer consent from HTTP 200."
+    },
+    {
+      "id": "ENTWARE",
+      "when": "only if absent or inconsistent",
+      "action": "Use native OPKG component and verified EXT4 USB. Keep installer archive unexpanded under /install. Strong built-in admin password, local mirror with pinned package ABI, official external storage selection. Require installer completion, real EXT4 mount, package inventory and authenticated shell."
+    },
+    {
+      "id": "CAPABILITIES",
+      "when": "changed firmware, profile or relevant dependency",
+      "action": "Inspect actual components, then targeted runtime tests as needed: TUN creation, netfilter, synthetic NFQUEUE packet, multiport, MARK/CONNMARK. Reuse matching prior evidence; hardware and application E2E remain separate."
+    },
+    {
+      "id": "SAVE",
+      "when": "owner-approved new baseline",
+      "action": "Save native configuration; stop QEMU and wait for exit; save both NAND and USB as consistent read-only pair with manifest. Host monitor quit is not proof of guest clean shutdown. Cold-boot copies in a separate process and verify persistence, source/previous baseline digests."
+    },
+    {
+      "id": "APPLICATION_ACCEPT",
+      "action": "On copies, run the explicitly assigned application acceptance with pinned SHA and local dependencies. No changes to candidate to force PASS. Report blocked external tests honestly; no production or release action."
+    }
+  ],
+  "tested_launch": {
+    "profile_snapshot": "keenetic-kn-1012.ini",
+    "isolated_wrapper_snapshot": "isolated.sh",
+    "launch_source": "local IMAGE-USAGE.json and existing lab helpers are authoritative for actual host paths and QEMU binary",
+    "emulator_flags": [
+      "-P",
+      "<approved-preset>",
+      "-n",
+      "<working-nand-dir>",
+      "-w",
+      "offline",
+      "-l",
+      "user",
+      "-u",
+      "none",
+      "-S",
+      "<serial-socket>",
+      "-m",
+      "<monitor-socket>",
+      "-L",
+      "<console-dir>",
+      "-o",
+      "lan-forwards=8080:80;8022:22;2222:222",
+      "--",
+      "-drive",
+      "if=none,id=labopt,format=raw,file=<working-usb-copy>",
+      "-device",
+      "usb-storage,drive=labopt"
+    ],
+    "forwarding": {
+      "web": "loopback:8080 to guest:80",
+      "ndms_ssh": "loopback:8022 to guest:22",
+      "entware_ssh": "loopback:2222 to guest:222",
+      "mirror": "local guestfwd via existing helper; no Internet proxy"
+    },
+    "browser": "Same isolated network namespace, separate browser profile and supported non-root user context; do not disable browser sandbox or expose host ports."
+  },
+  "pitfalls": [
+    "QEMU unix sockets may have literal trailing '='; check the real socket filename.",
+    "Override parser uses comma separators; multiple lan-forwards use semicolons.",
+    "Validate host ports and collision status; 222 lacked bind permission, 80222 exceeds range. Use 1024..65535.",
+    "Boot-ready is not web-ready; allow bounded readiness polling.",
+    "Authentication: use native challenge-response and negative controls after admin password is set. HTTP status alone is not proof.",
+    "Strong built-in admin password required by OPKG; adding another admin account alone is insufficient.",
+    "Optional installer timezone wget segfault was observed despite successful install; cause unknown, not a blanket exception for crashes.",
+    "Python 3.8 compatibility, regex JSON escaping, and path/string operator precedence previously broke driver before guest testing. Dry-check and distinguish host errors from guest failures.",
+    "Web legal prompt required both EULA and DPN; country/timezone separate from CLI login. Verify owner-authorized configuration and UI; SPA shell or absence of HTTP redirect does not prove rendered page.",
+    "Reset GPIO24 and status LED11 corrected earlier reset failures. WPS29 mapped but not runtime qualified. Long press must complete the full duration, not early release on LED blink.",
+    "LAN4 mapping in boot-tested profile is not proof of accurate physical copper topology. Alternative port mapping not traffic-qualified.",
+    "Monitor quit and stable files prove host exit, not clean guest shutdown. Cold restore uses a new process.",
+    "Two equivalent failed attempts without new evidence: stop/reassess; do not burn runs. Preserve partial progress and immutable baseline."
+  ],
+  "acceptance": {
+    "reported_local_pass": [
+      "KN1012-05A factory reset",
+      "KN1012-06/09 cold boot",
+      "KN1012-10A native authentication",
+      "KN1012-11C Entware EXT4, 21 locked packages, SSH/RCI and cold persistence",
+      "KN1012-12 selected kernel/netfilter runtime gates",
+      "KN1012-13 manual legal/region configuration and cold restore"
+    ],
+    "not_tested": [
+      "Rendered browser after cold restore (only indirect HTTP/config/console evidence)",
+      "Online update, cloud registration, licensing root cause",
+      "Local firmware-file update/rollback",
+      "KN-1012 KAS 1.8.11/1.9.0 application E2E",
+      "MagiTrickle/MT-C application E2E",
+      "Physical router qualification, Wi-Fi RF, Ethernet offload and real WAN"
+    ],
+    "verdicts": [
+      "PASS",
+      "FAIL",
+      "BLOCKED",
+      "NOT_TESTED"
+    ],
+    "evidence_rule": "Record candidate SHA, image/USB SHA, QEMU/profile/mirror refs, real markers, before/after hashes and limits. New image does not inherit PASS. Local reports are not CI artifacts."
+  }
+}
