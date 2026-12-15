@@ -32,6 +32,40 @@ class LifecycleDataTests(unittest.TestCase):
     def test_ansi_removed_without_inventing_doctor_success(self):
         self.assertEqual(plain('\x1b[31mFAIL: 2\x1b[0m'), 'FAIL: 2')
 
+    def test_installer_failure_diagnostic_is_fixed_label_only(self):
+        from lab.kas_lifecycle import installer_diagnostic
+        out = ('[setup] Reapplying newly installed bypass hook via project Proxy0 down/up\n'
+               '[setup] Project Proxy0 UP restored; verifying bypass Netfilter in self-check\n'
+               '[setup] Installing watchdog...\n'
+               '[WARN] Watchdog installation incomplete\n'
+               '[ERROR] Cannot journal new watchdog binary. PRIVATE_TOKEN\n')
+        detail = installer_diagnostic(out, 'Permission denied PRIVATE_PATH')
+        self.assertIn('phase=WATCHDOG_BEGIN', detail)
+        self.assertIn('error=1', detail)
+        self.assertIn('error_category=WATCHDOG_LEDGER', detail)
+        self.assertIn('warn_category=WATCHDOG_INCOMPLETE', detail)
+        self.assertIn('stderr_category=PERMISSION', detail)
+        self.assertNotIn('PRIVATE', detail)
+        self.assertNotIn('Proxy0', detail)
+
+    def test_installer_failure_diagnostic_unknown_is_not_success(self):
+        from lab.kas_lifecycle import installer_diagnostic, install
+        detail = installer_diagnostic('[ERROR] PRIVATE_UNKNOWN', 'PRIVATE_STDERR')
+        self.assertIn('phase=UNCLASSIFIED', detail)
+        self.assertIn('error=1', detail)
+        self.assertIn('error_category=NONE_RECOGNIZED', detail)
+        self.assertIn('stderr_category=UNCLASSIFIED', detail)
+        self.assertNotIn('PRIVATE', detail)
+        guest, evidence = mock.Mock(), mock.Mock()
+        guest.execute.return_value = (1, '[ERROR] PRIVATE_UNKNOWN', 'PRIVATE_STDERR')
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertFalse(install(guest, None, 'revision', evidence))
+        self.assertIn('KAS INSTALL FAILURE DETAIL:', output.getvalue())
+        self.assertNotIn('PRIVATE', output.getvalue())
+        evidence.set.assert_called_with('KAS_INSTALL', 'FAIL', 'native_installer_failed')
+        guest.command.assert_not_called()
+
     def test_contract_failures_carry_only_public_labels(self):
         with self.assertRaises(ValueError):
             ContractFailure('private UART detail')
