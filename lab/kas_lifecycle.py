@@ -12,8 +12,10 @@ from lab.run import send_monitor
 def pinned_package_versions():
     """The exact MT/Trickle versions the lab mirror pins, single-sourced from
     kas-assets.lock.json: the mihomo release rotates upstream (1.19.33-2 was
-    deleted from entware-go on 2026-11-11), so the installed-version check
-    must not hardcode a string that the mirror cannot serve anymore."""
+    deleted from entware-go on 2026-11-11, and KAS1811-13 re-pins 1.19.35-3),
+    so the installed-version check must not hardcode a string that the mirror
+    cannot serve anymore. MagiTrickle is single-sourced from the lock too: the
+    modern entitlement pin is 0.9.0-1."""
     lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text(encoding='utf8'))
     return 'mihomo - %s' % lock['mihomo_version'], 'magitrickle - %s' % lock['magitrickle_version']
 

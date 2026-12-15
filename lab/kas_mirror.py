@@ -89,19 +89,32 @@ class KASMirror:
         self.private = Path(private) / 'tls'
         self.private.mkdir(mode=0o700)
         def openssl(*args):
-            subprocess.run(['openssl', *args], cwd=self.private, check=True, capture_output=True)
-        openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key',
-                '-out', 'ca.pem', '-days', '2', '-subj', '/CN=Disposable QEMU laboratory CA',
-                '-addext', 'basicConstraints=critical,CA:TRUE',
-                '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
-                '-addext', 'subjectKeyIdentifier=hash')
-        openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
-                '-out', 'server.csr', '-subj', '/CN=raw.githubusercontent.com')
+            try:
+                subprocess.run(['openssl', *args], cwd=self.private, check=True, capture_output=True)
+            except FileNotFoundError:
+                raise ValueError('laboratory TLS requires the openssl command') from None
+            except subprocess.CalledProcessError:
+                raise ValueError('laboratory TLS certificate generation failed') from None
+
+        # Two-step issuance with lab-owned extension files. `req -x509` also
+        # applies the distribution's [req] x509_extensions= section, so the
+        # previous -addext form emitted basicConstraints and the SKI twice; the
+        # duplicated CA extension made the chain unverifiable (OpenSSL error 20
+        # on the host, curl 60 in the guest).
+        (self.private / 'ca.ext').write_text('basicConstraints=critical,CA:TRUE\n'
+            'keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n')
+        openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key',
+                '-out', 'ca.csr', '-subj', '/CN=Disposable QEMU laboratory CA')
+        openssl('x509', '-req', '-in', 'ca.csr', '-signkey', 'ca.key', '-days', '2',
+                '-extfile', 'ca.ext', '-out', 'ca.pem')
         (self.private / 'extensions').write_text('subjectAltName=' + ','.join('DNS:' + host for host in DOMAINS) +
             '\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n'
             'extendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid,issuer\n')
+        openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
+                '-out', 'server.csr', '-subj', '/CN=raw.githubusercontent.com')
         openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
                 '-CAcreateserial', '-out', 'server.pem', '-days', '2', '-extfile', 'extensions')
+        self._verify_chain()
         routes = self.routes
 
         class Handler(BaseHTTPRequestHandler):
@@ -126,6 +139,19 @@ class KASMirror:
         context.load_cert_chain(self.private / 'server.pem', self.private / 'server.key')
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def _verify_chain(self):
+        """Fail closed on the host: never hand the guest a chain it cannot check."""
+        def ok(*args):
+            try:
+                subprocess.run(['openssl', *args], cwd=self.private, check=True, capture_output=True)
+            except (OSError, subprocess.CalledProcessError):
+                return False
+            return True
+        if not ok('verify', '-CAfile', 'ca.pem', 'server.pem'):
+            raise ValueError('laboratory CA chain self-test failed')
+        if any(not ok('x509', '-in', 'server.pem', '-noout', '-checkhost', host) for host in DOMAINS):
+            raise ValueError('laboratory TLS hostname self-test failed')
 
     @property
     def http_routes(self):
