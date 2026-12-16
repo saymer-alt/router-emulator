@@ -431,6 +431,44 @@ class RebootPhaseMarkerTests(unittest.TestCase):
         evidence.set.assert_called_once_with('KAS_REBOOT', 'PASS',
                                              'services_restored_after_reboot')
 
+    def test_baseline_markers_distinguish_reset(self):
+        result, out, _, _, _, _, _ = self._run(
+            None, [{'safe': True}, {'safe': True}])
+        self.assertTrue(result)
+        markers = ('KAS_REBOOT_PRE_CONTRACT', 'KAS_REBOOT_RESET_SENT',
+                   'KAS_REBOOT_POST_CONTRACT')
+        self.assertEqual([out.count(m) for m in markers], [1, 1, 1])
+        self.assertLess(out.index(markers[0]), out.index(markers[1]))
+        self.assertLess(out.index(markers[1]), out.index(markers[2]))
+
+    def test_baseline_missing_chain_preserves_failure_and_redacts_hook_probe(self):
+        from lab import kas_lifecycle as lifecycle
+        for phase in ('PRE_RESET', 'POST_RESET'):
+            guest, evidence, mirror = mock.Mock(), mock.Mock(), mock.Mock()
+            guest.execute.return_value = (1, '', 'PRIVATE_GUEST')
+            error = ContractFailure('native_rules_not_ready')
+            sequence = [error] if phase == 'PRE_RESET' else [{}, error]
+            out = io.StringIO()
+            with mock.patch.object(lifecycle, 'contract', side_effect=sequence), \
+                 mock.patch.object(lifecycle, 'send_monitor') as monitor, \
+                 mock.patch.object(lifecycle.time, 'sleep'), redirect_stdout(out):
+                with self.assertRaises(ContractFailure) as caught:
+                    lifecycle.reboot(guest, mirror, evidence, {'monitor': 'test'}, None)
+            self.assertIs(caught.exception, error)
+            self.assertIn('phase=' + phase + ' hook=NOT_VERIFIED', out.getvalue())
+            self.assertNotIn('PRIVATE_GUEST', out.getvalue())
+            self.assertEqual(monitor.call_count, int(phase == 'POST_RESET'))
+            evidence.set.assert_not_called()
+
+    def test_doctor_warning_categories_are_fixed(self):
+        from lab.kas_lifecycle import doctor_warning_categories
+        output = ('[WARN] Project proxy PRIVATE: IPv4 runtime=disabled\n'
+                  '[WARN] magitrickled is running but no effective MT_ PRIVATE\n'
+                  '[WARN] PRIVATE_UNKNOWN\n'
+                  '[WARN] PRIVATE_UNKNOWN2\n')
+        self.assertEqual(doctor_warning_categories(output),
+                         'MT_RULES_ABSENT:1,PROXY_IPV4_DISABLED:1,UNCLASSIFIED:2')
+
     def test_pre_reset_contract_failure_only_pre_marker(self):
         from lab import kas_lifecycle as lifecycle
         guest = mock.Mock()
