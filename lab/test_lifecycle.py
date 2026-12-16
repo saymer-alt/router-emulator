@@ -364,7 +364,8 @@ class UninstallPhaseTests(unittest.TestCase):
             'uninstall-snapshot.sh': b'unreviewed sibling fixture',
         }})()
         guard_commands = ['sh /opt/lab/uninstall.sh --remove', 'sh /opt/lab/uninstall.sh --purge']
-        for key in ('uninstall_no_remove_sha256', 'uninstall_inventory_s28_sha256'):
+        for key in ('uninstall_no_remove_sha256', 'uninstall_inventory_s28_sha256',
+                    'uninstall_inventory_mt_arch_sha256'):
             for foreign in (None, {'proxy': 'fixture', 'cron': 'fixture'}):
                 for change_state in (False, True):
                     with self.subTest(key=key, foreign=foreign, change_state=change_state):

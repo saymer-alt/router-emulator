@@ -736,7 +736,11 @@ def uninstall(guest, mirror, evidence, foreign, revision):
 
     lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text())
     digest = hashlib.sha256(mirror.sources['uninstall.sh']).hexdigest()
-    known_no_remove = digest in (lock['uninstall_no_remove_sha256'], lock['uninstall_inventory_s28_sha256'])
+    # Stable read-only inventory also recognizes the KAS-owned MT arch fragment.
+    # All admitted digests keep the same blocked-removal and preservation checks.
+    known_no_remove = digest in (lock['uninstall_no_remove_sha256'],
+                                 lock['uninstall_inventory_s28_sha256'],
+                                 lock['uninstall_inventory_mt_arch_sha256'])
     transactional = lock.get('uninstall_transactional_sha256', [])
     if not known_no_remove and (not isinstance(transactional, list) or digest not in transactional):
         evidence.set('KAS_UNINSTALL', 'BLOCKED', 'uninstall_candidate_unreviewed')
