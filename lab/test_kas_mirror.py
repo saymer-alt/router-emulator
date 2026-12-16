@@ -119,6 +119,15 @@ class KASDeliveryTests(unittest.TestCase):
                 load_sources(source, '0' * 40)
             with patch('lab.kas_mirror.assets', return_value={}):
                 mirror = KASMirror(source, revision, root, root)
+            # Regression guard: `req -x509 -addext` used to duplicate the CA's
+            # basicConstraints/SKI through the distribution config, leaving a
+            # chain that neither `openssl verify` nor guest curl could build.
+            ca_text = subprocess.check_output(
+                ['openssl', 'x509', '-in', str(mirror.private / 'ca.pem'), '-noout', '-text']).decode()
+            self.assertEqual(ca_text.count('Basic Constraints'), 1)
+            self.assertEqual(ca_text.count('Subject Key Identifier'), 1)
+            subprocess.run(['openssl', 'verify', '-CAfile', str(mirror.private / 'ca.pem'),
+                            str(mirror.private / 'server.pem')], check=True, capture_output=True)
             with mirror as port:
                 context = ssl.create_default_context(cafile=str(mirror.private / 'ca.pem'))
                 with socket.create_connection(('127.0.0.1', port), timeout=5) as raw:

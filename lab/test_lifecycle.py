@@ -32,6 +32,40 @@ class LifecycleDataTests(unittest.TestCase):
     def test_ansi_removed_without_inventing_doctor_success(self):
         self.assertEqual(plain('\x1b[31mFAIL: 2\x1b[0m'), 'FAIL: 2')
 
+    def test_installer_failure_diagnostic_is_fixed_label_only(self):
+        from lab.kas_lifecycle import installer_diagnostic
+        out = ('[setup] Reapplying newly installed bypass hook via project Proxy0 down/up\n'
+               '[setup] Project Proxy0 UP restored; verifying bypass Netfilter in self-check\n'
+               '[setup] Installing watchdog...\n'
+               '[WARN] Watchdog installation incomplete\n'
+               '[ERROR] Cannot journal new watchdog binary. PRIVATE_TOKEN\n')
+        detail = installer_diagnostic(out, 'Permission denied PRIVATE_PATH')
+        self.assertIn('phase=WATCHDOG_BEGIN', detail)
+        self.assertIn('error=1', detail)
+        self.assertIn('error_category=WATCHDOG_LEDGER', detail)
+        self.assertIn('warn_category=WATCHDOG_INCOMPLETE', detail)
+        self.assertIn('stderr_category=PERMISSION', detail)
+        self.assertNotIn('PRIVATE', detail)
+        self.assertNotIn('Proxy0', detail)
+
+    def test_installer_failure_diagnostic_unknown_is_not_success(self):
+        from lab.kas_lifecycle import installer_diagnostic, install
+        detail = installer_diagnostic('[ERROR] PRIVATE_UNKNOWN', 'PRIVATE_STDERR')
+        self.assertIn('phase=UNCLASSIFIED', detail)
+        self.assertIn('error=1', detail)
+        self.assertIn('error_category=NONE_RECOGNIZED', detail)
+        self.assertIn('stderr_category=UNCLASSIFIED', detail)
+        self.assertNotIn('PRIVATE', detail)
+        guest, evidence = mock.Mock(), mock.Mock()
+        guest.execute.return_value = (1, '[ERROR] PRIVATE_UNKNOWN', 'PRIVATE_STDERR')
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertFalse(install(guest, None, 'revision', evidence))
+        self.assertIn('KAS INSTALL FAILURE DETAIL:', output.getvalue())
+        self.assertNotIn('PRIVATE', output.getvalue())
+        evidence.set.assert_called_with('KAS_INSTALL', 'FAIL', 'native_installer_failed')
+        guest.command.assert_not_called()
+
     def test_contract_failures_carry_only_public_labels(self):
         with self.assertRaises(ValueError):
             ContractFailure('private UART detail')
@@ -330,7 +364,8 @@ class UninstallPhaseTests(unittest.TestCase):
             'uninstall-snapshot.sh': b'unreviewed sibling fixture',
         }})()
         guard_commands = ['sh /opt/lab/uninstall.sh --remove', 'sh /opt/lab/uninstall.sh --purge']
-        for key in ('uninstall_no_remove_sha256', 'uninstall_inventory_s28_sha256'):
+        for key in ('uninstall_no_remove_sha256', 'uninstall_inventory_s28_sha256',
+                    'uninstall_inventory_mt_arch_sha256'):
             for foreign in (None, {'proxy': 'fixture', 'cron': 'fixture'}):
                 for change_state in (False, True):
                     with self.subTest(key=key, foreign=foreign, change_state=change_state):
@@ -396,6 +431,44 @@ class RebootPhaseMarkerTests(unittest.TestCase):
         self.assertNotIn('FOREIGN_REBOOT_', out)
         evidence.set.assert_called_once_with('KAS_REBOOT', 'PASS',
                                              'services_restored_after_reboot')
+
+    def test_baseline_markers_distinguish_reset(self):
+        result, out, _, _, _, _, _ = self._run(
+            None, [{'safe': True}, {'safe': True}])
+        self.assertTrue(result)
+        markers = ('KAS_REBOOT_PRE_CONTRACT', 'KAS_REBOOT_RESET_SENT',
+                   'KAS_REBOOT_POST_CONTRACT')
+        self.assertEqual([out.count(m) for m in markers], [1, 1, 1])
+        self.assertLess(out.index(markers[0]), out.index(markers[1]))
+        self.assertLess(out.index(markers[1]), out.index(markers[2]))
+
+    def test_baseline_missing_chain_preserves_failure_and_redacts_hook_probe(self):
+        from lab import kas_lifecycle as lifecycle
+        for phase in ('PRE_RESET', 'POST_RESET'):
+            guest, evidence, mirror = mock.Mock(), mock.Mock(), mock.Mock()
+            guest.execute.return_value = (1, '', 'PRIVATE_GUEST')
+            error = ContractFailure('native_rules_not_ready')
+            sequence = [error] if phase == 'PRE_RESET' else [{}, error]
+            out = io.StringIO()
+            with mock.patch.object(lifecycle, 'contract', side_effect=sequence), \
+                 mock.patch.object(lifecycle, 'send_monitor') as monitor, \
+                 mock.patch.object(lifecycle.time, 'sleep'), redirect_stdout(out):
+                with self.assertRaises(ContractFailure) as caught:
+                    lifecycle.reboot(guest, mirror, evidence, {'monitor': 'test'}, None)
+            self.assertIs(caught.exception, error)
+            self.assertIn('phase=' + phase + ' hook=NOT_VERIFIED', out.getvalue())
+            self.assertNotIn('PRIVATE_GUEST', out.getvalue())
+            self.assertEqual(monitor.call_count, int(phase == 'POST_RESET'))
+            evidence.set.assert_not_called()
+
+    def test_doctor_warning_categories_are_fixed(self):
+        from lab.kas_lifecycle import doctor_warning_categories
+        output = ('[WARN] Project proxy PRIVATE: IPv4 runtime=disabled\n'
+                  '[WARN] magitrickled is running but no effective MT_ PRIVATE\n'
+                  '[WARN] PRIVATE_UNKNOWN\n'
+                  '[WARN] PRIVATE_UNKNOWN2\n')
+        self.assertEqual(doctor_warning_categories(output),
+                         'MT_RULES_ABSENT:1,PROXY_IPV4_DISABLED:1,UNCLASSIFIED:2')
 
     def test_pre_reset_contract_failure_only_pre_marker(self):
         from lab import kas_lifecycle as lifecycle

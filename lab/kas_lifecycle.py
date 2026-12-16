@@ -12,8 +12,10 @@ from lab.run import send_monitor
 def pinned_package_versions():
     """The exact MT/Trickle versions the lab mirror pins, single-sourced from
     kas-assets.lock.json: the mihomo release rotates upstream (1.19.33-2 was
-    deleted from entware-go on 2026-11-11), so the installed-version check
-    must not hardcode a string that the mirror cannot serve anymore."""
+    deleted from entware-go on 2026-11-11, and KAS1811-13 re-pins 1.19.35-3),
+    so the installed-version check must not hardcode a string that the mirror
+    cannot serve anymore. MagiTrickle is single-sourced from the lock too: the
+    modern entitlement pin is 0.9.0-1."""
     lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text(encoding='utf8'))
     return 'mihomo - %s' % lock['mihomo_version'], 'magitrickle - %s' % lock['magitrickle_version']
 
@@ -93,6 +95,67 @@ def changed_reason(before, after):
     return 'idempotence_failed'
 
 
+def installer_diagnostic(output, errors):
+    """Report only fixed labels, never guest text or matched substrings."""
+    out, stderr = plain(output), plain(errors)
+    phase = 'UNCLASSIFIED'
+    phases = (
+        ('POLICY_BOUND', r'^\[setup\] bypass_wa policy bound to '),
+        ('PROXY_TOGGLE', r'^\[setup\] Reapplying newly installed bypass hook via project Proxy\d+ down/up'),
+        ('PROXY_RESTORED', r'^\[setup\] Project Proxy\d+ UP restored;'),
+        ('WATCHDOG_BEGIN', r'^\[setup\] Installing watchdog\.\.\.'),
+        ('WATCHDOG_INSTALL', r'^\[setup\] Installing canonical watchdog to '),
+        ('WATCHDOG_READY', r'^\[setup\] (?:Watchdog installed \(new layout\)|New watchdog layout already in place)'),
+        ('MIHOMO_SERVICE', r'^\[setup\] Mihomo binary/config '),
+        ('SELF_CHECK', r'^\[(?:ok|info|FAIL)\] Mihomo (?:binary|daemon|init script)'),
+        ('DNS_CHECK', r'^\[(?:ok|info|WARN)\] (?:MagiTrickle DNS|MT_DNS|MT_LISTENER)'),
+        ('DONE', r'^\[OK\] Done'),
+    )
+    for line in out.splitlines():
+        for label, pattern in phases:
+            if re.match(pattern, line):
+                phase = label
+                break
+    error_patterns = (
+        ('PROXY_RESTORE', r'^\[ERROR\] Unable to restore Proxy\d+ UP'),
+        ('WATCHDOG_PERMISSIONS', r'^\[ERROR\] Watchdog permissions'),
+        ('WATCHDOG_LEDGER', r'^\[ERROR\] Cannot journal new watchdog'),
+        ('MIHOMO_UNKNOWN', r'^\[ERROR\] Runtime UNKNOWN; service action aborted'),
+        ('MIHOMO_STOP_UNPROVEN', r'^\[ERROR\] Cannot prove stop before service start'),
+        ('MIHOMO_START_UNCONFIRMED', r'^\[ERROR\] Mihomo start/restart could not be confirmed'),
+    )
+    warn_patterns = (
+        ('PROXY_DOWN', r'^\[WARN\] ProxyN DOWN transition failed'),
+        ('WATCHDOG_DOWNLOAD', r'^\[WARN\] Watchdog download failed'),
+        ('WATCHDOG_INCOMPLETE', r'^\[WARN\] Watchdog installation incomplete'),
+        ('WATCHDOG_SANITY', r'^\[WARN\] Watchdog sanity marker missing'),
+        ('MIHOMO_SERVICE', r'^\[WARN\] Mihomo (?:start|restart) failed'),
+        ('MIHOMO_INIT', r'^\[WARN\] (?:Mihomo init script|Both /opt/etc/init.d/S28mihomo)'),
+    )
+    combined = out + '\n' + stderr
+    def categories(patterns):
+        return ','.join(label for label, pattern in patterns
+                        if re.search(pattern, combined, re.M)) or 'NONE_RECOGNIZED'
+    stderr_patterns = (
+        ('NOT_FOUND', r'not found|No such file or directory'),
+        ('PERMISSION', r'Permission denied|Operation not permitted'),
+        ('NO_SPACE', r'No space left on device'),
+        ('READ_ONLY', r'Read-only file system'),
+        ('SYNTAX', r'syntax error|unexpected token'),
+        ('IO', r'Input/output error'),
+        ('TLS', r'certificate|SSL|TLS'),
+        ('XTABLES_LOCK', r'xtables lock|Resource temporarily unavailable'),
+        ('PROCESS_KILLED', r'(?m)^Killed\s*$'),
+    )
+    stderr_labels = ','.join(label for label, pattern in stderr_patterns
+                             if re.search(pattern, stderr, re.I))
+    return ('phase=%s error=%d error_category=%s warn_category=%s '
+            'stderr_lines=%d stderr_category=%s'
+            % (phase, combined.count('[ERROR]'), categories(error_patterns),
+               categories(warn_patterns), len(stderr.splitlines()),
+               stderr_labels or ('UNCLASSIFIED' if stderr.strip() else 'EMPTY')))
+
+
 def install(guest, mirror, revision, evidence, foreign=None, legacy=None):
     evidence.set('KAS_INSTALL', 'NOT_TESTED', 'unattempted')
     code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
@@ -113,6 +176,7 @@ def install(guest, mirror, revision, evidence, foreign=None, legacy=None):
              'down/up' in out,
              out.count('[WARN]'), out.count('[FAIL]')), flush=True)
     if code != 0 or '[OK] Done' not in out:
+        print('KAS INSTALL FAILURE DETAIL: ' + installer_diagnostic(output, errors), flush=True)
         evidence.set('KAS_INSTALL', 'FAIL', 'native_installer_failed')
         return False
     installed = guest.command('opkg list-installed')
@@ -133,6 +197,34 @@ def install(guest, mirror, revision, evidence, foreign=None, legacy=None):
     return True
 
 
+def doctor_warning_categories(output):
+    """Fixed labels for warnings; never expose actual guest messages."""
+    patterns = (
+        ('MT_RULES_ABSENT', r'^magitrickled is running but no effective MT_'),
+        ('MT_STOPPED', r'^magitrickled process is not running'),
+        ('MT_DNS', r'^(?:DNS interception|DNS mode mismatch|configured DNS mode|magitrickled is running but DNS proxy|No port-53 remap|configured disableRemap53)'),
+        ('PROXY_IPV4_DISABLED', r'^Project proxy .*: IPv4 runtime=disabled'),
+        ('PROXY_SELECTION', r'^Proxy selection sanity:'),
+        ('MISSING_DNS_FILTER', r'^Supported-profile component missing: dns-filter'),
+        ('MISSING_NETFILTER', r'^Supported-profile component missing: opkg-kmod-netfilter'),
+        ('WATCHDOG_LOG', r'^(?:Watchdog log|Log last updated|No healthy check|No .+ All good)'),
+        ('WATCHDOG', r'^(?:Watchdog|Canonical watchdog|Unknown file at|Executable legacy watchdog|Restart outcome failures|Historical stability|Repeated failures)'),
+        ('GITHUB', r'^(?:GitHub|Both raw\.githubusercontent\.com|No mihomo package|Package availability unverified|DNS resolution FAILED)'),
+        ('MEMORY', r'^(?:Very low available memory|Low-RAM|External SWAP|256 MB-class)'),
+        ('NAND', r'^(?:UBI |No UBI devices)'),
+        ('MIHOMO', r'^(?:Mihomo |Multiple mihomo|Port |Contract port|config\.yaml)'),
+    )
+    counts = {}
+    for line in plain(output).splitlines():
+        if not line.startswith('[WARN] '):
+            continue
+        message = line[len('[WARN] '):]
+        label = next((name for name, pattern in patterns
+                      if re.search(pattern, message)), 'UNCLASSIFIED')
+        counts[label] = counts.get(label, 0) + 1
+    return ','.join('%s:%d' % (key, counts[key]) for key in sorted(counts)) or 'none'
+
+
 def doctor(guest, evidence, revision):
     code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
         ' sh /opt/lab/mihomo-doctor.sh', timeout=240)
@@ -149,6 +241,8 @@ def doctor(guest, evidence, revision):
     else:
         evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
     print('KAS DOCTOR: ' + evidence.gates['KAS_DOCTOR']['status'], flush=True)
+    print('KAS DOCTOR DIAGNOSTIC: exit=%d warnings=%s' %
+          (code, doctor_warning_categories(output)), flush=True)
     return code in (0, 1) and failures and int(failures[1]) == 0
 
 
@@ -464,23 +558,43 @@ def idempotence(guest, mirror, revision, evidence, foreign, legacy=None):
     return True
 
 
+def reboot_contract(guest, mirror, foreign, phase):
+    try:
+        return contract(guest, mirror, foreign)
+    except ContractFailure as error:
+        if error.reason == 'native_rules_not_ready':
+            # Read-only hook evidence; diagnostics must never repair the rules
+            # or replace the original failing acceptance result.
+            hook = 'UNKNOWN'
+            try:
+                code, output, _ = guest.execute(
+                    'test -x /opt/etc/ndm/netfilter.d/020-bypass_wa.sh && '
+                    'sha256sum /opt/etc/ndm/netfilter.d/020-bypass_wa.sh',
+                    timeout=10)
+                if code == 0:
+                    expected = hashlib.sha256(mirror.sources['020-bypass-wa.sh']).hexdigest()
+                    hook = 'MATCH' if output.split()[0] == expected else 'MISMATCH'
+                else:
+                    hook = 'NOT_VERIFIED'
+            except Exception:
+                pass
+            print('KAS REBOOT NETFILTER: phase=%s hook=%s' % (phase, hook), flush=True)
+        raise
+
+
 def reboot(guest, mirror, evidence, context, foreign):
-    # Fixed, sanitized phase markers only for the foreign-resource scenario.
-    # These distinguish pre-reset and post-reset contract failures in public
-    # native E2E logs without leaking guest output or weakening any check.
-    if foreign is not None:
-        print('FOREIGN_REBOOT_PRE_CONTRACT', flush=True)
-    before = contract(guest, mirror, foreign)
+    # Preserve the existing foreign-profile labels; add baseline labels.
+    prefix = 'FOREIGN_REBOOT_' if foreign is not None else 'KAS_REBOOT_'
+    print(prefix + 'PRE_CONTRACT', flush=True)
+    before = reboot_contract(guest, mirror, foreign, 'PRE_RESET')
     guest.command('/bin/ndmc -c "system configuration save"; sync')
     guest.close()
     send_monitor(context['monitor'], 'system_reset')
-    if foreign is not None:
-        print('FOREIGN_REBOOT_RESET_SENT', flush=True)
+    print(prefix + 'RESET_SENT', flush=True)
     time.sleep(5)
     guest.connect(300)
-    if foreign is not None:
-        print('FOREIGN_REBOOT_POST_CONTRACT', flush=True)
-    after = contract(guest, mirror, foreign)
+    print(prefix + 'POST_CONTRACT', flush=True)
+    after = reboot_contract(guest, mirror, foreign, 'POST_RESET')
     if before != after:
         evidence.set('KAS_REBOOT', 'FAIL', 'native_reboot_failed')
         return False
@@ -622,7 +736,11 @@ def uninstall(guest, mirror, evidence, foreign, revision):
 
     lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text())
     digest = hashlib.sha256(mirror.sources['uninstall.sh']).hexdigest()
-    known_no_remove = digest in (lock['uninstall_no_remove_sha256'], lock['uninstall_inventory_s28_sha256'])
+    # Stable read-only inventory also recognizes the KAS-owned MT arch fragment.
+    # All admitted digests keep the same blocked-removal and preservation checks.
+    known_no_remove = digest in (lock['uninstall_no_remove_sha256'],
+                                 lock['uninstall_inventory_s28_sha256'],
+                                 lock['uninstall_inventory_mt_arch_sha256'])
     transactional = lock.get('uninstall_transactional_sha256', [])
     if not known_no_remove and (not isinstance(transactional, list) or digest not in transactional):
         evidence.set('KAS_UNINSTALL', 'BLOCKED', 'uninstall_candidate_unreviewed')

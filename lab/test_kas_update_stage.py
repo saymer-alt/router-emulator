@@ -69,13 +69,13 @@ class InertnessTests(unittest.TestCase):
                 code = 0
                 data = '5' if 'grep -c' in text else digest + '  file'
                 if 'list-installed' in text:
-                    data = 'mihomo - 1.19.33-2\nmagitrickle - 0.8.2-1'
+                    data = 'mihomo - 1.19.35-3\nmagitrickle - 0.9.0-1'
                 return code, data, ''
         state = snapshot_inert_state(Guest())
         self.assertEqual(state['config_md5'], 'md5hash')
         self.assertEqual(state['wrapper_sha'], digest)
         self.assertEqual(state['ledger'], digest)
-        self.assertIn('mihomo - 1.19.33-2', state['installed'])
+        self.assertIn('mihomo - 1.19.35-3', state['installed'])
 
 
 class ExitCodeContractTests(unittest.TestCase):
