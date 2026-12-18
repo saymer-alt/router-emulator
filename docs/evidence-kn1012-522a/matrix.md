@@ -24,3 +24,23 @@
 запрос не доставляется гостю; HTTP изнутри гостя и SSH работают; `dmesg` чист) — свойство сетевого пути
 slirp hostfwd ↔ NIC на TCG, не связано с WO/NDM; воспроизводится и на 5.1.10 (4 fail / 5 slow за 150 с)
 и на 5.2.2 (6 fail / 6 slow за 150 с).
+
+## Интеграционная сборка sync/upstream-v4.2 (RE-UPSTREAM-42, 18.12.2026)
+
+QEMU v10.1.0 + 67 патчей: upstream `0064` (MIPS MT7621 BOOT_SRAM_BASE), наши `0065` (Filogic FE IRQ),
+`0066` (GIC/GCR), `0067` (WO ring reset из PR #119). Сборка `build.sh` с исправлением Issue #120;
+`qemu-system-aarch64` sha256 `03e30157f8076af82ebc117769c509acc34d08e32b8322f5fe6cceb292042747`,
+libslirp 4.9.7. Драйвер приёмки — `re-upstream-42/accept_sync42_driver.py`.
+
+| Проверка | Результат интеграционной сборки |
+|---|---|
+| 5.2.2: три холодных старта ≥600 с (`checkpoint-522a`) | PASS 14/14 × 3 (611 / 604 / 613 с; 2–3 паузы RCI по 1.0 с) |
+| 5.1.10: регрессия ≥600 с (`checkpoint-before`) | PASS 14/14 (609 с; 2 паузы RCI по 1.0 с) |
+| UART / Web / RCI / SSH NDMS / Entware / конфиг | PASS во всех прогонах; `startup-config` sha256 `daf8252e…7875` |
+| NDM Core / WO | маркеры `ndmf` / `LinkDetector` / `WO configure failed` отсутствуют |
+| Новый checkpoint `checkpoint-upstream42` | холодная загрузка PASS 14/14 (121 с); NAND `98553326…`, USB `01c23843…` |
+| Существующий `checkpoint-after` | холодная загрузка PASS 14/14 (122 с) |
+| Существующие checkpoint | контрольные суммы до/после испытаний не изменились |
+
+Паузы slirp hostfwd (Issue #121) остаются известным ограничением: в этой приёмке все паузы восстановились
+за 1.0 с (`not_recovered=0`), не исправлялись.
