@@ -136,6 +136,9 @@ python3 -m lab.upstream_audit --profile all --json-out /tmp/upstream-audit.json
 `restore` требует проверенный SHA-256 (токен только `Contents: Read` из
 `LAB_ARTIFACT_STORE_TOKEN`); `restore-backup` работает без GitHub; аудит
 upstream drift только формирует предложения repin и не изменяет lock-файлы.
+Восстановленные в `--store` объекты проверяются обновлённым
+`python3 -m lab.dependency_preflight --profile <имя> --reproducibility --store ...`
+без обращения к upstream.
 Удалённый репозиторий хранилища не создаётся, реальные пакеты не публикуются
 до согласования лицензий и политики хранения. Подробности, лицензионная
 матрица, лимиты GitHub и оценка затрат:

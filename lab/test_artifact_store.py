@@ -25,6 +25,7 @@ from lab.artifact_store import (
     validate_manifest,
 )
 from lab.content_store import ContentStore
+from lab.dependency_preflight import run_preflight
 
 
 def make_object(payload, **overrides):
@@ -387,6 +388,96 @@ class ArtifactStoreTests(unittest.TestCase):
             again = restore_backup(backup_root, fresh_store)
             self.assertTrue(again["ok"])
             self.assertEqual(again["summary"]["already_present"], 2)
+            self.assertEqual(manifest_path.read_bytes(), manifest_before)
+
+    def test_restored_release_object_satisfies_reproducibility_preflight(self):
+        payload = b"synthetic-store-to-preflight-payload"
+        digest = hashlib.sha256(payload).hexdigest()
+        url = "https://bin.entware.net/aarch64-k3.10/foo_1_aarch64-3.10.ipk"
+        lock = {
+            "schema": 1,
+            "architecture": "aarch64-3.10",
+            "packages": [{
+                "Package": "foo", "Version": "1", "Architecture": "aarch64-3.10",
+                "Filename": "foo_1_aarch64-3.10.ipk", "Size": str(len(payload)),
+                "SHA256sum": digest, "feed": "entware", "url": url,
+            }],
+        }
+        obj = make_object(payload, asset_id=818)
+        manifest = make_manifest([obj])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest_path = write_manifest(root, manifest)
+            lock_path = root / "entware.lock.json"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            lock_before = lock_path.read_bytes()
+            manifest_before = manifest_path.read_bytes()
+            store = ContentStore(root / "cas")
+            client = FakeReleaseClient(
+                releases={"cas-synthetic-1": make_release(
+                    "cas-synthetic-1", [obj], [make_asset(obj, 818)])},
+                downloads={818: payload})
+            restored = restore_from_release_store(manifest_path, store, client=client)
+            self.assertTrue(restored["ok"], restored)
+
+            class NoNetwork:
+                def request(self, url, method):
+                    raise AssertionError("reproducibility preflight used upstream")
+
+            report = run_preflight(lock_paths=[lock_path], store=store,
+                                   reproducibility=True, http_client=NoNetwork())
+            self.assertTrue(report["ok"], report)
+            self.assertTrue(report["reproducibility"])
+            result = report["results"][0]
+            self.assertEqual(result["status"], "VERIFIED")
+            self.assertEqual(result["reason"], "verified_local_store")
+            self.assertEqual(result["checks"]["reproducibility"]["detail"],
+                             "verified_local_copy_reused")
+            self.assertEqual(lock_path.read_bytes(), lock_before)
+            self.assertEqual(manifest_path.read_bytes(), manifest_before)
+
+    def test_offline_backup_restore_satisfies_reproducibility_preflight(self):
+        payload = b"synthetic-backup-to-preflight-payload"
+        digest = hashlib.sha256(payload).hexdigest()
+        url = "https://bin.entware.net/aarch64-k3.10/foo_1_aarch64-3.10.ipk"
+        lock = {
+            "schema": 1,
+            "architecture": "aarch64-3.10",
+            "packages": [{
+                "Package": "foo", "Version": "1", "Architecture": "aarch64-3.10",
+                "Filename": "foo_1_aarch64-3.10.ipk", "Size": str(len(payload)),
+                "SHA256sum": digest, "feed": "entware", "url": url,
+            }],
+        }
+        obj = make_object(payload)
+        manifest = make_manifest([obj])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest_path = write_manifest(root, manifest)
+            lock_path = root / "entware.lock.json"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            lock_before = lock_path.read_bytes()
+            manifest_before = manifest_path.read_bytes()
+            source_store = ContentStore(root / "cas")
+            source_store.put_bytes(payload, obj["sha256"], obj["size"])
+            backup_root = root / "backup"
+            backed = backup_store([manifest_path], source_store, backup_root)
+            self.assertTrue(backed["ok"], backed)
+            restored_store = ContentStore(root / "restored-cas")
+            restored = restore_backup(backup_root, restored_store)
+            self.assertTrue(restored["ok"], restored)
+            self.assertEqual(restored["summary"]["restored"], 1)
+
+            class NoNetwork:
+                def request(self, url, method):
+                    raise AssertionError("reproducibility preflight used upstream")
+
+            report = run_preflight(lock_paths=[lock_path], store=restored_store,
+                                   reproducibility=True, http_client=NoNetwork())
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report["results"][0]["status"], "VERIFIED")
+            self.assertEqual(report["results"][0]["reason"], "verified_local_store")
+            self.assertEqual(lock_path.read_bytes(), lock_before)
             self.assertEqual(manifest_path.read_bytes(), manifest_before)
 
     def test_backup_fails_when_local_object_missing_without_writing_index(self):

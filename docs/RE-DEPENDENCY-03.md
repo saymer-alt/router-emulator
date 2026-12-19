@@ -1,10 +1,11 @@
 # RE-DEPENDENCY-03 — постоянное хранилище лабораторных артефактов
 
 **Дата:** 2026-12-19 · **Режим:** RESEARCH → DESIGN → EXECUTE → TEST → RECORD
-**Ветка:** `feature/persistent-artifact-store` (отдельно от PR #122 и PR #123)
-**База ветки:** `feature/dependency-integrity-preflight` = `362bf8a55f90a55e5dcbab67ac910b8d3eef21f8` (HEAD PR #123)
+**Ветка:** `feature/persistent-artifact-store` (PR #124, base `main`)
+**База ветки:** `main` = `836a90563b7ff3e32aa99d253f9cede9f6ab1226` после синхронизации
+(merge-коммит `d7fe7705d079beb5f482c54c0dacd330677f937b`; исходный HEAD `12dbd31899e5367a1d924b87dfe57ca137f74caa` был от `362bf8a`)
 **Предлагаемый репозиторий хранилища:** `saymer-alt/router-emulator-lab-assets` (приватный; **не создавался**)
-**Статус:** механизмы восстановления, резервного копирования, read-only аудита и синтетические тесты реализованы. Репозиторий хранилища не создавался, реальные пакеты и прошивки не публиковались, PR #122/#123 не изменялись, merge и релиз не выполнялись.
+**Статус:** механизмы восстановления, резервного копирования, read-only аудита и синтетические тесты реализованы; ветка синхронизирована с актуальным `main` (RE-DEPENDENCY-04), все исправления RE-DEPENDENCY-02B (Reproducibility, Upstream Audit, безопасный telnet reconnect) сохранены. Репозиторий хранилища не создавался, реальные пакеты и прошивки не публиковались, PR #122/#123 не изменялись, merge и релиз PR #124 не выполнялись.
 
 ## 1. Анализ существующего `lab/content_store.py` (PR #123)
 
@@ -109,7 +110,7 @@ python3 -m lab.artifact_store restore \
   --store "$RUNNER_TEMP/dependency-store" --offline
 ```
 
-Пока `lab/artifact-store.lock.json` пуст, `restore` не делает сетевых запросов и завершается успешно с `total=0`. После наполнения манифеста восстановление можно выполнять перед `python3 -m lab.dependency_preflight --offline --store ...`; существующие workflow в этой задаче не изменялись.
+Пока `lab/artifact-store.lock.json` пуст, `restore` не делает сетевых запросов и завершается успешно с `total=0`. После наполнения манифеста восстановление можно выполнять перед `python3 -m lab.dependency_preflight --profile <имя> --reproducibility --store ...` (режим Reproducibility из RE-DEPENDENCY-02B принимает проверенный локальный CAS без обращения к upstream; `--offline` также сохранён). Существующие workflow в этой задаче не изменялись.
 
 ## 4. Резервное копирование на MOSTech и восстановление без GitHub
 
@@ -223,20 +224,24 @@ python3 -m lab.upstream_audit --profile all \
 - `lab/artifact_store.py` — валидация политики/манифеста, GitHub Release client с redirect-защитой, `restore`, `backup`, `restore-backup`, CLI;
 - `lab/upstream_audit.py` — read-only аудит drift и генерация предложений repin;
 - `lab/artifact-policy.json`, `lab/artifact-store.lock.json` (пустой стартовый манифест);
-- `lab/test_artifact_store.py`, `lab/test_upstream_audit.py` — 23 синтетических теста (без реальной сети и без реальных бинарников);
+- `lab/test_artifact_store.py`, `lab/test_upstream_audit.py` — 25 синтетических тестов (без реальной сети и без реальных бинарников; включая 2 интеграционных теста Artifact Store → `ContentStore` → `lab.dependency_preflight --reproducibility`);
 - `docs/RE-DEPENDENCY-03.md` — этот отчёт.
 
-Команды и результаты (2026-12-19, Python 3.8.13):
+Команды и результаты (2026-12-19, Python 3.8.13, после синхронизации с `main`):
 
 ```text
 python3 -m unittest lab.test_artifact_store lab.test_upstream_audit -v
-Ran 23 tests ... OK
+Ran 25 tests ... OK
+
+python3 -m unittest lab.test_artifact_store lab.test_upstream_audit \
+  lab.test_dependency_preflight lab.test_content_store lab.test_runner -q
+Ran 115 tests ... OK (skipped=1)
 
 python3 -m unittest discover -s lab -p 'test*.py' -q
-Ran 386 tests ... FAILED (errors=1, skipped=3)
+Ran 403 tests ... FAILED (errors=1, skipped=3)
 ```
 
-Единственная ошибка полного набора — известная локальная TLS-проверка `test_kas_mirror.test_committed_sources_remain_data_and_tls_checks_hostname` (`SSLCertVerificationError` на этом хосте); она уже была зафиксирована в RE-DEPENDENCY-01 до изменений. Все 23 новых теста зелёные.
+Единственная ошибка полного набора — известная локальная TLS-проверка `test_kas_mirror.test_committed_sources_remain_data_and_tls_checks_hostname` (`SSLCertVerificationError` на этом хосте); она уже была зафиксирована в RE-DEPENDENCY-01 до изменений. Все 25 тестов Artifact Store/аудита зелёные.
 
 Синтетические тесты покрывают:
 
@@ -248,7 +253,8 @@ Ran 386 tests ... FAILED (errors=1, skipped=3)
 - `offline` и `dry-run` режимы;
 - roundtrip `backup` → удаление локального CAS → `restore-backup` без GitHub, `--check-only`, инкрементальное слияние манифестов;
 - отказ backup при отсутствии локального объекта без создания индекса, отказ при повреждённом объекте backup/локального CAS, обнаружение подмены манифеста backup;
-- read-only аудит: drift пакета с выводом нового `sha256`/`size`/`version`/`filename`/`url`, drift прямого URL, отсутствие изменений lock-файла (байты и mtime), `auto_apply=false`, невозможность записать отчёт поверх lock-файла.
+- read-only аудит: drift пакета с выводом нового `sha256`/`size`/`version`/`filename`/`url`, drift прямого URL, отсутствие изменений lock-файла (байты и mtime), `auto_apply=false`, невозможность записать отчёт поверх lock-файла;
+- совместимость с обновлённым Dependency Preflight: объект, восстановленный из GitHub Release (`restore`) или из офлайн-backup (`restore-backup`), принимается `run_preflight(..., reproducibility=True)` как `verified_local_store` без сетевых запросов; lock- и artifact-манифест не изменяются.
 
 ## 9. Ограничения и условия перехода к публикации
 
@@ -257,11 +263,20 @@ Ran 386 tests ... FAILED (errors=1, skipped=3)
 3. Прошивки производителей, KeenBOOT, Breed и иные закрытые/неясные компоненты не подлежат хранению без письменного разрешения; для Entware/MagiTrickle нужна поштучная проверка лицензий и evidence.
 4. Backup на MOSTech — это каталог на доступном MOSTech хранилище; конкретный путь и фактическое копирование выполняет владелец после появления согласованных объектов.
 5. Аудит upstream drift является read-only и не выполняет repin; предложения требуют ручного review и отдельного изменения lock-файлов владельцем.
-6. Workflow-файлы и `lab/dependency_preflight.py` в этой задаче не изменялись; подключение restore перед preflight — следующий шаг после согласования политики, манифеста и токена с минимальными правами.
+6. Workflow-файлы не изменялись; собственная функциональность `lab/dependency_preflight.py` в PR #124 не расширялась, исправления RE-DEPENDENCY-02B пришли из `main` при синхронизации. Подключение restore перед preflight — следующий шаг после согласования политики, манифеста и токена с минимальными правами.
 7. GitHub-лимиты и условия бесплатного хранения проверены по документации 2026-12-19; перед включением постоянного хранилища следует повторно сверить актуальные условия аккаунта.
 
 ## 10. GitHub и доказательства
 
-- Ветка: `feature/persistent-artifact-store` от `362bf8a55f90a55e5dcbab67ac910b8d3eef21f8` (HEAD PR #123).
-- Отдельный Draft PR создаётся с базой `feature/dependency-integrity-preflight`; PR #122 (`sync/upstream-v4.2`) и PR #123 не изменялись.
-- Merge, релиз, изменение `VERSION`, публикация пакетов и создание удалённого репозитория не выполнялись.
+- Ветка: `feature/persistent-artifact-store` (PR #124), синхронизирована с `main` merge-коммитом `d7fe7705d079beb5f482c54c0dacd330677f937b`; исходный HEAD `12dbd31899e5367a1d924b87dfe57ca137f74caa`.
+- PR #124 (Draft, base `main`), PR #122 и PR #123 не изменялись (кроме синхронизации PR #124 с `main`).
+- Merge PR #124, релиз, изменение `VERSION`, публикация пакетов и создание удалённого репозитория не выполнялись.
+
+## 11. RE-DEPENDENCY-04 — синхронизация PR #124 с main
+
+- `main` на момент синхронизации: `836a90563b7ff3e32aa99d253f9cede9f6ab1226` (merge PR #123, включая RE-DEPENDENCY-02B).
+- Ветка `feature/persistent-artifact-store` (`12dbd31`) влила `main` merge-коммитом `d7fe7705d079beb5f482c54c0dacd330677f937b`; автоматическое слияние без конфликтов (`ort`), ручных разрешений не потребовалось.
+- Сохранены все исправления RE-DEPENDENCY-02B: `lab/run.py` (классификация telnet-команд и запрет неконтролируемого повтора), `lab/dependency_preflight.py` (режимы Reproducibility и Upstream Audit), тесты и документация `docs/RE-DEPENDENCY-02.md`.
+- Совместимость Artifact Store с обновлённым preflight подтверждена: `lab/upstream_audit.py` использует `run_preflight` в режиме Upstream Audit по умолчанию (`reproducibility=False`) без изменений; `restore`/`restore-backup` наполняют `ContentStore`, который `run_preflight(..., reproducibility=True)` проверяет по SHA-256 без обращения к upstream.
+- Восстановление из хранилища, SHA-256, офлайн backup/restore, политика лицензирования (default-deny) и запрет автоматического repin проверены целевыми тестами (`lab.test_artifact_store lab.test_upstream_audit` — 25 OK; полный блок — 115 OK, skipped=1; полный `discover` — 403 теста, единственная ошибка — известная локальная TLS-проверка `test_kas_mirror`, skipped=3).
+- `VERSION`, `main`, lock-файлы и внешние feed не изменялись; удалённое хранилище не создавалось; реальные артефакты не публиковались; merge PR #124 не выполнялся.
