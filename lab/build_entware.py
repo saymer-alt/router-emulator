@@ -18,6 +18,8 @@ import tempfile
 import time
 import urllib.request
 
+from lab.content_store import ContentStore, StoreIntegrityError
+
 LOCK = Path(__file__).with_name("entware.lock.json")
 TRUSTED_ORIGIN = "https://bin.entware.net/aarch64-k3.10/"
 # KeeneticOS mipsel devices (KN-1913 Ported on MT7621) install Entware from
@@ -52,7 +54,14 @@ def fetch(url, digest, destination):
     destination = Path(destination)
     if not any(url.startswith(origin) for origin in trusted_origins()):
         raise ValueError("unexpected bootstrap origin")
+    store = ContentStore.from_env()
     if not destination.exists():
+        if store is not None:
+            try:
+                if store.restore(digest, destination):
+                    return destination
+            except StoreIntegrityError as error:
+                raise ValueError("dependency store integrity failure") from error
         # bin.entware.net intermittently answers 503 to runner IPs; three
         # bounded attempts for 502/503/504 only. Mid-wave feed rotation also
         # briefly answers 404 for files that verify live minutes before and
@@ -77,6 +86,11 @@ def fetch(url, digest, destination):
             raise ValueError(f"trusted origin fetch failed after bounded attempts: {url}")
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"download digest mismatch: {url}")
+        if store is not None:
+            try:
+                store.put_bytes(data, digest)
+            except StoreIntegrityError as error:
+                raise ValueError("dependency store integrity failure") from error
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
     if destination.is_symlink() or hashlib.sha256(destination.read_bytes()).hexdigest() != digest:

@@ -834,6 +834,14 @@ def run(args):
 
 
 def main():
+    repo_root = str(Path(__file__).resolve().parents[1])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from lab.dependency_preflight import ci_profile, run_ci_preflight
+    if ci_profile():
+        report = run_ci_preflight()
+        if report is not None and not report.get("ok"):
+            return 1
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scenario", required=True)
     ap.add_argument("--preset", required=True)
