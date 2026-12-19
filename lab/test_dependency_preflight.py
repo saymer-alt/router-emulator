@@ -139,6 +139,24 @@ class DependencyPreflightTests(unittest.TestCase):
             self.assertEqual(offline["results"][0]["status"], "VERIFIED")
             self.assertEqual(offline["results"][0]["reason"], "verified_local_store")
 
+    def test_identical_lock_entries_download_once_per_pass(self):
+        payload = b"shared-package"
+        with ScriptedServer() as server, tempfile.TemporaryDirectory() as td:
+            port = server.port
+            root = Path(td)
+            url = "http://127.0.0.1:%d/aarch64-k3.10/foo_1_aarch64-3.10.ipk" % port
+            row = package_row("foo", "1", "aarch64-3.10", url, payload)
+            server.routes["/aarch64-k3.10/Packages.gz"] = index_route([row])
+            server.routes["/aarch64-k3.10/foo_1_aarch64-3.10.ipk"] = (200, payload, {})
+            first = root / "lock-a.json"
+            second = root / "lock-b.json"
+            write_json(first, {"packages": [row]})
+            write_json(second, {"packages": [row]})
+            report = run_preflight(lock_paths=[first, second], **base_run_options())
+            self.assertTrue(report["ok"])
+            self.assertEqual(server.requests.count(("GET", "/aarch64-k3.10/foo_1_aarch64-3.10.ipk")), 1)
+            self.assertEqual(server.requests.count(("GET", "/aarch64-k3.10/Packages.gz")), 1)
+
     def test_http_404_is_reported_as_missing(self):
         payload = b"present-in-lock"
         with ScriptedServer() as server, tempfile.TemporaryDirectory() as td:

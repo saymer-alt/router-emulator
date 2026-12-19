@@ -377,6 +377,7 @@ class Preflight:
         self.full_check = full_check
         self.http = http_client or HTTPClient(timeout, retries, max_download_bytes)
         self.feed_indexes = {}
+        self.downloads = {}
 
     def _metadata_check(self, record):
         errors = []
@@ -664,9 +665,16 @@ class Preflight:
         result["checks"]["upstream"] = check
         return True, False
 
+    def _download_body(self, url):
+        if url in self.downloads:
+            return self.downloads[url]
+        response = self.http.request(url, "GET")
+        self.downloads[url] = response
+        return response
+
     def _download_check(self, record, result, failures, local_sources):
         url = record.get("fetch_url")
-        response = self.http.request(url, "GET")
+        response = self._download_body(url)
         if response.get("error"):
             if response.get("http_status") == 404:
                 status, detail = "MISSING", "http_404"
