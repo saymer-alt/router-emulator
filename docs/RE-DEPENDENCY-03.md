@@ -7,6 +7,8 @@
 **Предлагаемый репозиторий хранилища:** `saymer-alt/router-emulator-lab-assets` (приватный; **не создавался**)
 **Статус:** механизмы восстановления, резервного копирования, read-only аудита и синтетические тесты реализованы; ветка синхронизирована с актуальным `main` (RE-DEPENDENCY-04), все исправления RE-DEPENDENCY-02B (Reproducibility, Upstream Audit, безопасный telnet reconnect) сохранены. Репозиторий хранилища не создавался, реальные пакеты и прошивки не публиковались, PR #122/#123 не изменялись, merge и релиз PR #124 не выполнялись.
 
+> **Актуализация RE-DEPENDENCY-05:** приватный репозиторий `saymer-alt/router-emulator-lab-assets` создан, immutable releases включены, release `cas-20261219-batch1` опубликован с 5 ALLOWED OSS-объектами (Router Emulator 3.8/4.1 + presets, MediaMTX), `lab/artifact-store.lock.json` наполнен и проверен restore/backup/Reproducibility-приёмкой. См. `docs/RE-DEPENDENCY-05.md` и `docs/RE-DEPENDENCY-05-registry.tsv`.
+
 ## 1. Анализ существующего `lab/content_store.py` (PR #123)
 
 `lab/content_store.py` — локальное write-once SHA-256 content-addressed хранилище:

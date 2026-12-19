@@ -2,5 +2,67 @@
   "schema": 1,
   "repository": "saymer-alt/router-emulator-lab-assets",
   "policy": "lab/artifact-policy.json",
-  "releases": []
+  "releases": [
+    {
+      "tag": "cas-20261219-batch1",
+      "immutable": true,
+      "objects": [
+        {
+          "sha256": "0a2ea7eba96023631efa1bea7804823a9145b043b6646a8a05798d4ac24ed635",
+          "size": 28505612,
+          "asset_name": "0a2ea7eba96023631efa1bea7804823a9145b043b6646a8a05798d4ac24ed635",
+          "asset_id": 906859621,
+          "category": "oss_binary",
+          "license": "MIT",
+          "redistribution": "allowed",
+          "source_url": "https://github.com/bluenviron/mediamtx/tree/v1.21.3",
+          "evidence_url": "https://raw.githubusercontent.com/bluenviron/mediamtx/v1.21.3/LICENSE"
+        },
+        {
+          "sha256": "77fa6f8a6a00af1164c9e144dc2f8bda7154877271498666bb9f17355d2e74d6",
+          "size": 14508578,
+          "asset_name": "77fa6f8a6a00af1164c9e144dc2f8bda7154877271498666bb9f17355d2e74d6",
+          "asset_id": 906859195,
+          "category": "oss_binary",
+          "license": "GPL-2.0-or-later",
+          "redistribution": "allowed",
+          "source_url": "https://github.com/stavultras/router-emulator/tree/v3.8",
+          "evidence_url": "https://raw.githubusercontent.com/stavultras/router-emulator/v3.8/LICENSE"
+        },
+        {
+          "sha256": "ef98b33c7636b5e792dcb16bcd1ad54f247639fccc19e9d9662fd422954d0732",
+          "size": 29929,
+          "asset_name": "ef98b33c7636b5e792dcb16bcd1ad54f247639fccc19e9d9662fd422954d0732",
+          "asset_id": 906858853,
+          "category": "test_fixture",
+          "license": "GPL-2.0-or-later",
+          "redistribution": "allowed",
+          "source_url": "https://github.com/stavultras/router-emulator/tree/v3.8/presets",
+          "evidence_url": "https://raw.githubusercontent.com/stavultras/router-emulator/v3.8/LICENSE"
+        },
+        {
+          "sha256": "8ae277cc0fecfb99da3a452fb4226f272ee6d571f362898ca2176513f3adb0b7",
+          "size": 15284129,
+          "asset_name": "8ae277cc0fecfb99da3a452fb4226f272ee6d571f362898ca2176513f3adb0b7",
+          "asset_id": 906859379,
+          "category": "oss_binary",
+          "license": "GPL-2.0-or-later",
+          "redistribution": "allowed",
+          "source_url": "https://github.com/stavultras/router-emulator/tree/v4.1",
+          "evidence_url": "https://raw.githubusercontent.com/stavultras/router-emulator/v4.1/LICENSE"
+        },
+        {
+          "sha256": "8146b505a9d75407c4504bf90638d7e3d3e3ccfc529d09c45a40b2b6868604a2",
+          "size": 33727,
+          "asset_name": "8146b505a9d75407c4504bf90638d7e3d3e3ccfc529d09c45a40b2b6868604a2",
+          "asset_id": 906859529,
+          "category": "test_fixture",
+          "license": "GPL-2.0-or-later",
+          "redistribution": "allowed",
+          "source_url": "https://github.com/stavultras/router-emulator/tree/v4.1/presets",
+          "evidence_url": "https://raw.githubusercontent.com/stavultras/router-emulator/v4.1/LICENSE"
+        }
+      ]
+    }
+  ]
 }
