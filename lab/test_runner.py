@@ -437,6 +437,187 @@ class InteractiveStepTests(unittest.TestCase):
         finally:
             server.close()
 
+    def test_telnet_diagnostic_classification(self):
+        for command in ("show version", "show running-config", "  show system"):
+            self.assertTrue(runner.telnet_command_is_read_only(command))
+        for command in ("system reboot", "user admin", "password plain x",
+                        "opkg disk KASOPT:/", "admin", "{password}"):
+            self.assertFalse(runner.telnet_command_is_read_only(command))
+
+    def test_telnet_silent_session_replays_stateful_sequence_when_nothing_sent(self):
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(10)
+        port = server.getsockname()[1]
+        server.listen(4)
+        connections = []
+        received = []
+
+        def handler(conn, index):
+            try:
+                conn.settimeout(5)
+                if index == 0:
+                    # TCP accepted, NDMS CLI never answers before any command.
+                    while conn.recv(1024):
+                        pass
+                    return
+                conn.sendall(b"(config)> ")
+                buf = b""
+                while b"system reboot\n" not in buf:
+                    chunk = conn.recv(1024)
+                    if not chunk:
+                        return
+                    buf += chunk
+                received.append(buf)
+                conn.sendall(b"\r\nActivated system reboot\r\n")
+                time.sleep(0.2)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def worker():
+            index = 0
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                connections.append(conn)
+                threading.Thread(target=handler, args=(conn, index), daemon=True).start()
+                index += 1
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            with patch.object(runner, "TELNET_STALL_SECONDS", 1.5):
+                step = {"action": "telnet", "port": port,
+                        "greeting": r"\(config\)>",
+                        "send": ["admin", "secret", "system reboot"],
+                        "expect": "Activated system reboot", "timeout_sec": 10}
+                self.step_run(step, port)
+            self.assertGreaterEqual(len(connections), 2)
+            self.assertIn(b"admin\n", received[0])
+            self.assertIn(b"secret\n", received[0])
+            self.assertIn(b"system reboot\n", received[0])
+        finally:
+            server.close()
+
+    def test_telnet_statechanging_sequence_is_not_replayed_after_send(self):
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(0.5)
+        port = server.getsockname()[1]
+        server.listen(4)
+        connections = []
+        drop = threading.Event()
+
+        def handler(conn):
+            try:
+                conn.settimeout(5)
+                conn.sendall(b"(config)> ")
+                conn.recv(1024)
+                conn.close()
+            except OSError:
+                pass
+
+        def worker():
+            while not drop.is_set():
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections.append(conn)
+                threading.Thread(target=handler, args=(conn,), daemon=True).start()
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            step = {"action": "telnet", "port": port,
+                    "greeting": r"\(config\)>",
+                    "send": ["user lab", "password plain secret", "save"],
+                    "expect": "user-added", "timeout_sec": 5}
+            with self.assertRaises(RuntimeError) as caught:
+                self.step_run(step, port)
+            self.assertEqual(str(caught.exception), runner.TELNET_NO_REPLAY)
+            time.sleep(0.5)
+            self.assertEqual(len(connections), 1)
+        finally:
+            drop.set()
+            server.close()
+
+    def test_telnet_diagnostic_sequence_replays_after_mid_drop(self):
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(10)
+        port = server.getsockname()[1]
+        server.listen(4)
+        received = []
+        connections = []
+
+        def handler(conn, index):
+            try:
+                conn.settimeout(5)
+                conn.sendall(b"(config)> ")
+                if index == 0:
+                    buf = b""
+                    while b"show version\n" not in buf:
+                        chunk = conn.recv(1024)
+                        if not chunk:
+                            return
+                        buf += chunk
+                    received.append(buf)
+                    return  # drop after a read-only command, before any answer
+                buf = b""
+                while b"show system\n" not in buf:
+                    chunk = conn.recv(1024)
+                    if not chunk:
+                        return
+                    buf += chunk
+                received.append(buf)
+                conn.sendall(b"\r\nrelease: 5.01.C.8.0-2\r\n(config)> ")
+                time.sleep(0.2)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def worker():
+            index = 0
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                connections.append(conn)
+                threading.Thread(target=handler, args=(conn, index), daemon=True).start()
+                index += 1
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            step = {"action": "telnet", "port": port,
+                    "greeting": r"\(config\)>",
+                    "send": ["show version", "show system"],
+                    "expect": "release: 5\\.01\\.C\\.8\\.0-2", "timeout_sec": 10}
+            self.step_run(step, port)
+            self.assertGreaterEqual(len(connections), 2)
+            self.assertIn(b"show version\n", received[0])
+            self.assertIn(b"show system\n", received[1])
+        finally:
+            server.close()
+
+    def test_telnet_no_replay_failure_is_safely_classified(self):
+        self.assertEqual(
+            runner.safe_step_failure_reason(
+                "telnet", RuntimeError(runner.TELNET_NO_REPLAY)),
+            "RuntimeError: telnet_no_safe_replay")
+
     def test_telnet_refuses_unforwarded_port(self):
         step = {"action": "telnet", "port": 9999, "greeting": "x",
                 "timeout_sec": 1}

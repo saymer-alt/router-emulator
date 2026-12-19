@@ -492,6 +492,7 @@ class DependencyPreflightTests(unittest.TestCase):
                 report = run_ci_preflight(env=env, root=root)
                 cached = run_ci_preflight(env=env, root=root)
             self.assertTrue(report["ok"])
+            self.assertTrue(report["reproducibility"])
             self.assertEqual(report["profile"], "openwrt")
             self.assertEqual(cached["summary"]["total"], 0)
             self.assertTrue((runner / "dependency-preflight.json").is_file())
@@ -599,6 +600,149 @@ class DependencyPreflightTests(unittest.TestCase):
                     entware.fetch("https://bin.entware.net/aarch64-k3.10/file.ipk",
                                   digest, destination)
             self.assertFalse(destination.exists())
+
+    def test_reproducibility_uses_verified_local_copy_without_upstream_access(self):
+        payload = b"reproducibility-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            url = "https://bin.entware.net/aarch64-k3.10/foo_1_aarch64-3.10.ipk"
+            row = package_row("foo", "1", "aarch64-3.10", url, payload)
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            before = lock.read_bytes()
+            store = root / "store"
+            ContentStore(store).put_bytes(payload, digest)
+
+            class NoNetwork:
+                def request(self, url, method):
+                    raise AssertionError("reproducibility preflight used upstream")
+
+            report = run_preflight(lock_paths=[lock], store=store,
+                                   reproducibility=True, http_client=NoNetwork(),
+                                   allowed_feed_hosts=("bin.entware.net",),
+                                   allowed_asset_hosts=("github.com",),
+                                   allowed_schemes=("https",))
+            self.assertTrue(report["ok"])
+            self.assertTrue(report["reproducibility"])
+            result = report["results"][0]
+            self.assertEqual(result["status"], "VERIFIED")
+            self.assertEqual(result["reason"], "verified_local_store")
+            self.assertEqual(result["checks"]["reproducibility"]["detail"],
+                             "verified_local_copy_reused")
+            self.assertEqual(lock.read_bytes(), before)
+
+    def test_reproducibility_ignores_upstream_drift_when_local_verified(self):
+        old = b"old-pinned-bytes"
+        new = b"new-upstream-bytes"
+        with ScriptedServer() as server, tempfile.TemporaryDirectory() as td:
+            port = server.port
+            root = Path(td)
+            url = "http://127.0.0.1:%d/aarch64-k3.10/foo_1_aarch64-3.10.ipk" % port
+            row = package_row("foo", "1", "aarch64-3.10", url, old)
+            changed = dict(row)
+            changed["SHA256sum"] = hashlib.sha256(new).hexdigest()
+            changed["Size"] = str(len(new))
+            server.routes["/aarch64-k3.10/Packages.gz"] = index_route([changed])
+            server.routes["/aarch64-k3.10/foo_1_aarch64-3.10.ipk"] = (200, new, {})
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            store = root / "store"
+            ContentStore(store).put_bytes(old, row["SHA256sum"])
+            report = run_preflight(lock_paths=[lock], store=store,
+                                   **base_run_options(reproducibility=True))
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["results"][0]["status"], "VERIFIED")
+            self.assertEqual(report["results"][0]["reason"], "verified_local_store")
+            self.assertEqual(server.requests, [])
+
+    def test_reproducibility_blocks_corrupted_local_artifact_without_network(self):
+        payload = b"good-local-bytes"
+        corrupted = b"BAD!-local-bytes"
+        self.assertEqual(len(payload), len(corrupted))
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            url = "https://bin.entware.net/aarch64-k3.10/foo_1_aarch64-3.10.ipk"
+            row = package_row("foo", "1", "aarch64-3.10", url, payload)
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            store = root / "store"
+            path = ContentStore(store).put_bytes(payload, digest)
+            os.chmod(path, 0o644)
+            path.write_bytes(corrupted)
+
+            class NoNetwork:
+                def request(self, url, method):
+                    raise AssertionError("corrupted local copy fell back to upstream")
+
+            report = run_preflight(lock_paths=[lock], store=store,
+                                   reproducibility=True, http_client=NoNetwork(),
+                                   allowed_feed_hosts=("bin.entware.net",),
+                                   allowed_asset_hosts=("github.com",),
+                                   allowed_schemes=("https",))
+            self.assertFalse(report["ok"])
+            result = report["results"][0]
+            self.assertEqual(result["status"], "DIGEST_MISMATCH")
+            self.assertEqual(result["checks"]["local_store"]["status"], "DIGEST_MISMATCH")
+            self.assertEqual(path.read_bytes(), corrupted)
+
+    def test_reproducibility_blocks_missing_mandatory_artifact(self):
+        with ScriptedServer() as server, tempfile.TemporaryDirectory() as td:
+            port = server.port
+            root = Path(td)
+            url = "http://127.0.0.1:%d/aarch64-k3.10/foo_1_aarch64-3.10.ipk" % port
+            row = package_row("foo", "1", "aarch64-3.10", url, b"payload")
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            before = lock.read_bytes()
+            report = run_preflight(lock_paths=[lock], store=root / "store",
+                                   **base_run_options(reproducibility=True))
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["results"][0]["status"], "MISSING")
+            self.assertEqual(server.requests,
+                             [("GET", "/aarch64-k3.10/foo_1_aarch64-3.10.ipk")])
+            self.assertEqual(lock.read_bytes(), before)
+
+    def test_reproducibility_blocks_upstream_unavailable_without_local_copy(self):
+        payload = b"payload"
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            url = "http://127.0.0.1:%d/aarch64-k3.10/foo_1_aarch64-3.10.ipk" % port
+            row = package_row("foo", "1", "aarch64-3.10", url, payload)
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            report = run_preflight(lock_paths=[lock], store=root / "store",
+                                   **base_run_options(timeout=0.5,
+                                                      reproducibility=True))
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["results"][0]["status"], "HTTP_ERROR")
+
+    def test_reproducibility_bootstraps_missing_local_artifact_from_pinned_bytes(self):
+        payload = b"bootstrap-bytes"
+        with ScriptedServer() as server, tempfile.TemporaryDirectory() as td:
+            port = server.port
+            root = Path(td)
+            url = "http://127.0.0.1:%d/aarch64-k3.10/foo_1_aarch64-3.10.ipk" % port
+            row = package_row("foo", "1", "aarch64-3.10", url, payload)
+            server.routes["/aarch64-k3.10/foo_1_aarch64-3.10.ipk"] = (200, payload, {})
+            lock = root / "entware.lock.json"
+            write_json(lock, {"packages": [row]})
+            store = root / "store"
+            report = run_preflight(lock_paths=[lock], store=store,
+                                   **base_run_options(reproducibility=True))
+            self.assertTrue(report["ok"])
+            result = report["results"][0]
+            self.assertEqual(result["status"], "VERIFIED")
+            self.assertEqual(result["reason"], "verified_local_store")
+            self.assertTrue(ContentStore(store).inspect(
+                row["SHA256sum"], len(payload))["ok"])
+            self.assertEqual(server.requests,
+                             [("GET", "/aarch64-k3.10/foo_1_aarch64-3.10.ipk")])
 
     def test_kas_mirror_assets_reuses_store_without_network(self):
         payload = b"cached-kas-asset"

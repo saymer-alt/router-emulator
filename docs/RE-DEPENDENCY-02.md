@@ -185,3 +185,90 @@ HTTPS-загрузкой с локальной проверкой размера
 - Зависимости повторно не актуализировались; SHA-256 и fail-closed проверки не ослаблялись.
 - VERSION 4.2, main, PR #124 не изменялись; PR #123 не сливался (Draft/Open); GitHub-авторизация
   сохранена; фоновых задач и watch не было.
+
+## 7. RE-DEPENDENCY-02B — финальное ужесточение
+
+**Дата:** 2026-12-19 · **PR #123:** `feature/dependency-integrity-preflight`
+(исходный HEAD §7 — `732af0c795666de6f91c193764e823ac1921733b`; изменения добавлены
+отдельным коммитом поверх него). Main, `VERSION` 4.2 и PR #124 не изменялись;
+merge не выполнялся; lock-файлы не изменялись.
+
+### 7.1 Telnet reconnect: безопасная повторная отправка
+
+- Проблема: `lab/run.py:run_telnet_step` при обрыве/молчании сеанса заново
+  отправлял всю последовательность `send`, включая команды, изменяющие состояние
+  (`system reboot`, `user admin`, `password plain …`, `system configuration save`,
+  `opkg disk …`), хотя они могли уже выполниться до потери ответа.
+- Разграничение (`TELNET_DIAGNOSTIC_RE`, `telnet_command_is_read_only`):
+  диагностическими считаются **только** явные read-only команды NDMS CLI,
+  начинающиеся с `show` (`show version`, `show running-config`, `show system`).
+  Всё остальное (включая логин, конфигурацию, reboot и `opkg disk`) — команды,
+  изменяющие состояние (fail-closed классификация).
+- Политика reconnect:
+  - если на потерянной сессии **не была передана ни одна** изменяющая состояние
+    команда (тихий сеанс до первого `send`, обрыв до ввода или только `show …`),
+    сессия переоткрывается, `queue`/`pending`/`greeted` сбрасываются, ожидание
+    продолжается в пределах прежнего `timeout_sec`;
+  - если изменяющая состояние команда уже была отправлена без подтверждённого
+    ответа, автоматический повтор **запрещён**: шаг немедленно завершается
+    `RuntimeError`, в отчёт попадает фиксированный безопасный признак
+    `RuntimeError: telnet_no_safe_replay` (без вывода команд/гостя).
+- Строгая проверка ответа сохранена: на новой сессии `pending` очищается,
+  `expect` ищется только после отправки всей последовательности на этой сессии;
+  echo-unsafe маркеры по-прежнему запрещены `load_scenario`; `timeout_sec` и
+  loopback-only правило не ослаблены.
+- Тесты (`lab/test_runner.py`): `test_telnet_diagnostic_classification`,
+  `test_telnet_silent_session_replays_stateful_sequence_when_nothing_sent`,
+  `test_telnet_statechanging_sequence_is_not_replayed_after_send`,
+  `test_telnet_diagnostic_sequence_replays_after_mid_drop`,
+  `test_telnet_no_replay_failure_is_safely_classified`; прежние
+  `test_telnet_silent_session_reconnects_after_stall` и
+  `test_telnet_eof_replays_command_on_fresh_session` сохранены и проходят.
+
+### 7.2 Dependency Preflight: Reproducibility и Upstream Audit
+
+- **Reproducibility** (`--reproducibility`; `run_ci_preflight` включает его по
+  умолчанию для лабораторных workflow):
+  - проверенная локальная копия (content-addressed store, `--cache`, fixture)
+    достаточна независимо от доступности и дрейфа upstream: upstream для такой
+    записи не опрашивается вовсе; причина `verified_local_store` /
+    `verified_local_cache` / `verified_fixture`;
+  - повреждённая локальная копия (неверный размер/SHA-256, symlink,
+    не-regular файл) блокирует запуск (`DIGEST_MISMATCH`/`SIZE_MISMATCH`/
+    `UNKNOWN`) **без** сетевого fallback и без перезаписи объекта;
+  - если локальной копии нет, загружаются только байты по закреплённому
+    `fetch_url` с проверкой размера/SHA-256 (audit-опрос `Packages.gz` не
+    выполняется); недоступность upstream/404 при отсутствии локальной копии
+    блокируют запуск (`HTTP_ERROR`/`MISSING`);
+  - `--full-check` и `--offline` сохраняют прежнюю строгую семантику;
+  - lock-файлы не изменяются, новый hash не принимается автоматически.
+- **Upstream Audit** (поведение `run_preflight`/CLI по умолчанию, без
+  `--reproducibility`): обнаружение изменений/исчезновения пакетов и расхождений
+  контрольных сумм (`UPSTREAM_DRIFT`, `MISSING`, `DIGEST_MISMATCH`,
+  `SIZE_MISMATCH`) сохранено без изменений. Именно этот режим переиспользует
+  read-only `lab/upstream_audit.py` из PR #124; его функциональность и
+  Artifact Store PR #124 не дублируются и не изменяются.
+- В отчёт добавлено поле `reproducibility` (JSON) и
+  `reproducibility=True|False` в текстовую строку `mode=…`; `run_ci_preflight`
+  передаёт `reproducibility=True`.
+- Тесты (`lab/test_dependency_preflight.py`):
+  `test_reproducibility_uses_verified_local_copy_without_upstream_access`,
+  `test_reproducibility_ignores_upstream_drift_when_local_verified`,
+  `test_reproducibility_blocks_corrupted_local_artifact_without_network`,
+  `test_reproducibility_blocks_missing_mandatory_artifact`,
+  `test_reproducibility_blocks_upstream_unavailable_without_local_copy`,
+  `test_reproducibility_bootstraps_missing_local_artifact_from_pinned_bytes`;
+  в `test_ci_profile_detection_and_report_export` проверяется
+  `report["reproducibility"] is True`. Тесты Upstream Audit
+  (`UPSTREAM_DRIFT`, `HTTP_ERROR`, `MISSING`, запрет repin, неизменность lock)
+  проходят без ослабления.
+
+### 7.3 Проверка
+
+- `python3 -m unittest lab.test_runner lab.test_lifecycle lab.test_content_store
+  lab.test_dependency_preflight lab.test_mt7621_kas_base_deps lab.test_mt7621_kas_smoke
+  lab.test_mt7621_gates lab.test_gates -q` → **240 tests OK (skipped=1)**.
+- `python3 -m unittest lab.test_content_store lab.test_dependency_preflight -q`
+  → **34 tests OK (skipped=1)**.
+- Зависимости повторно не актуализировались; PR #124, main и `VERSION` не
+  изменялись; merge не выполнялся.
