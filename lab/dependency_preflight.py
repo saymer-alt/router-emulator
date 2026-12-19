@@ -367,16 +367,22 @@ class Preflight:
                  allowed_feed_hosts=DEFAULT_FEED_HOSTS,
                  allowed_asset_hosts=DEFAULT_ASSET_HOSTS,
                  allowed_schemes=DEFAULT_SCHEMES, full_check=False,
-                 max_download_bytes=128 * 1024 * 1024, http_client=None):
+                 max_download_bytes=128 * 1024 * 1024, http_client=None,
+                 reproducibility=False):
         self.store = store
         self.cache_dirs = [Path(path) for path in cache_dirs]
         self.offline = offline
+        # Reproducibility mode: a verified local copy (store/cache/fixture)
+        # is sufficient regardless of upstream availability or drift; upload
+        # and drift auditing stay in the default Upstream Audit mode.
+        self.reproducibility = bool(reproducibility)
         self.allowed_feed_hosts = tuple(allowed_feed_hosts)
         self.allowed_asset_hosts = tuple(allowed_asset_hosts)
         self.allowed_schemes = tuple(allowed_schemes)
         self.full_check = full_check
         self.http = http_client or HTTPClient(timeout, retries, max_download_bytes)
         self.feed_indexes = {}
+        self.downloads = {}
 
     def _metadata_check(self, record):
         errors = []
@@ -664,9 +670,16 @@ class Preflight:
         result["checks"]["upstream"] = check
         return True, False
 
+    def _download_body(self, url):
+        if url in self.downloads:
+            return self.downloads[url]
+        response = self.http.request(url, "GET")
+        self.downloads[url] = response
+        return response
+
     def _download_check(self, record, result, failures, local_sources):
         url = record.get("fetch_url")
-        response = self.http.request(url, "GET")
+        response = self._download_body(url)
         if response.get("error"):
             if response.get("http_status") == 404:
                 status, detail = "MISSING", "http_404"
@@ -765,6 +778,25 @@ class Preflight:
         if self.offline:
             if not local_sources and not any(status == "MISSING" for status, _ in failures):
                 failures.append(("MISSING", "offline_no_verified_local_copy"))
+            return self._finalize(result, failures, local_sources, record)
+
+        if self.reproducibility and not self.full_check:
+            if failures or local_sources:
+                # Reproduce from the verified local copy, or fail closed on a
+                # corrupted local candidate, without consulting upstream.
+                if local_sources and not failures:
+                    result["checks"]["reproducibility"] = _status_check(
+                        "VERIFIED", "verified_local_copy_reused",
+                        local_sources=list(local_sources))
+                return self._finalize(result, failures, local_sources, record)
+            # No local copy yet: bootstrap only the pinned bytes (no feed
+            # metadata audit; upstream unavailability blocks the launch).
+            self._download_check(record, result, failures, local_sources)
+            if record.get("mutable_source") and not local_sources:
+                detail = "mutable_latest_without_verified_local_copy"
+                if not any(status == "UNKNOWN" and reason == detail
+                           for status, reason in failures):
+                    failures.append(("UNKNOWN", detail))
             return self._finalize(result, failures, local_sources, record)
 
         if record.get("kind") == "package":
@@ -868,6 +900,7 @@ class Preflight:
         return {
             "schema": 1,
             "mode": "offline" if self.offline else "online",
+            "reproducibility": self.reproducibility,
             "full_check": bool(self.full_check),
             "store": str(self.store.root) if self.store is not None else None,
             "summary": {
@@ -901,7 +934,8 @@ def run_preflight(records=None, profile=None, root=ROOT, lock_paths=None, manife
                   allowed_feed_hosts=DEFAULT_FEED_HOSTS,
                   allowed_asset_hosts=DEFAULT_ASSET_HOSTS,
                   allowed_schemes=DEFAULT_SCHEMES, full_check=False,
-                  max_download_bytes=128 * 1024 * 1024, http_client=None):
+                  max_download_bytes=128 * 1024 * 1024, http_client=None,
+                  reproducibility=False):
     if records is None:
         records = collect_records(profile=profile, root=root, lock_paths=lock_paths,
                                   manifest_path=manifest_path)
@@ -913,7 +947,7 @@ def run_preflight(records=None, profile=None, root=ROOT, lock_paths=None, manife
                        allowed_asset_hosts=allowed_asset_hosts,
                        allowed_schemes=allowed_schemes, full_check=full_check,
                        max_download_bytes=max_download_bytes,
-                       http_client=http_client)
+                       http_client=http_client, reproducibility=reproducibility)
     return runner.run(records)
 
 
@@ -976,7 +1010,8 @@ def run_ci_preflight(profile=None, env=None, root=ROOT):
         except (OSError, ValueError):
             pass
     store_path = runner_temp / "dependency-store"
-    report = run_preflight(profile=profile, root=root, store=store_path)
+    report = run_preflight(profile=profile, root=root, store=store_path,
+                           reproducibility=True)
     report["profile"] = profile
     report["workflow"] = env.get("GITHUB_WORKFLOW")
     text = render_text(report)
@@ -1011,9 +1046,10 @@ def render_text(report):
     summary = report["summary"]
     lines = [
         "DEPENDENCY PREFLIGHT: %s" % ("PASS" if report["ok"] else "FAIL"),
-        "mode=%s full_check=%s total=%d verified=%d failed=%d" % (
-            report["mode"], report["full_check"], summary["total"],
-            summary["verified"], summary["failed"]),
+        "mode=%s reproducibility=%s full_check=%s total=%d verified=%d failed=%d" % (
+            report["mode"], report.get("reproducibility", False),
+            report["full_check"], summary["total"], summary["verified"],
+            summary["failed"]),
         "statuses=" + " ".join("%s=%d" % (status, summary["statuses"].get(status, 0))
                                for status in STATUSES),
     ]
@@ -1052,6 +1088,9 @@ def main(argv=None):
                         help="legacy filename cache directory (repeatable)")
     parser.add_argument("--offline", action="store_true",
                         help="never use the network; require verified local copies")
+    parser.add_argument("--reproducibility", action="store_true",
+                        help="Reproducibility mode: verified local copies are sufficient "
+                             "regardless of upstream availability or drift")
     parser.add_argument("--full-check", action="store_true",
                         help="download and hash upstream bytes even when a verified local copy exists")
     parser.add_argument("--timeout", type=float, default=15.0)
@@ -1090,7 +1129,8 @@ def main(argv=None):
             offline=args.offline, timeout=args.timeout, retries=args.retries,
             allowed_feed_hosts=allowed_feed, allowed_asset_hosts=allowed_asset,
             allowed_schemes=allowed_schemes, full_check=args.full_check,
-            max_download_bytes=args.max_download_bytes)
+            max_download_bytes=args.max_download_bytes,
+            reproducibility=args.reproducibility)
     except Exception as error:
         print("DEPENDENCY PREFLIGHT: INTERNAL_ERROR %s: %s" % (type(error).__name__, error),
               file=sys.stderr)

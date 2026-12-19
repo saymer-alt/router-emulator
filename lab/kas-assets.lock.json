@@ -4,7 +4,7 @@
   "uninstall_no_remove_sha256": "0a7cdbc368cb563b75cf6079aa0225818b615d8449e9a7c9e13abaaf3f2b0cfc",
   "uninstall_inventory_s28_sha256": "1f60e0b037869be973bf96adb25427619f5a533fadebf4f7a084c3c2c76f624c",
   "mihomo_version": "1.19.34-2",
-  "magitrickle_version": "0.8.2-1",
+  "magitrickle_version": "0.9.3-1",
   "assets": [
     {
       "url": "https://api.github.com/repos/saymer-alt/entware-go/releases/tags/latest",
@@ -29,25 +29,25 @@
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "filename": "magitrickle-aarch64-Packages.gz",
-      "sha256": "dc90d339cc5ea695a835009ff862370e25196663a5119308763d543503cdebc0"
+      "sha256": "20a71f60aac38160e2a31758cb5a68ba83a4dd5f40e53c765a89238d186463b9"
     },
     {
-      "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.8.2-1_entware_aarch64-3.10.ipk",
-      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.8.2-1_entware_aarch64-3.10.ipk",
-      "filename": "magitrickle_0.8.2-1_entware_aarch64-3.10.ipk",
-      "sha256": "82a6090c9d0162a2459723d1be306fec9576c46ee49ac2a46f2fa2662e14c1f2"
+      "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
+      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
+      "filename": "magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
+      "sha256": "d8d1bcd332266e67d22eb6b7449211cf2083b423fcf421008cc7eaf7987c3010"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "filename": "magitrickle-aarch64-kn-Packages.gz",
-      "sha256": "1533cb2ee10f97ba51939915e2e78c2f4ca8bc88a50d754319fc502189c444f0"
+      "sha256": "ffd9901ffc2d3601affeac3df2f94cc2e70fd92c777ee56ccd2de08e70053188"
     },
     {
-      "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.8.2-1_entware_aarch64-3.10_kn.ipk",
-      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.8.2-1_entware_aarch64-3.10_kn.ipk",
-      "filename": "magitrickle_0.8.2-1_entware_aarch64-3.10_kn.ipk",
-      "sha256": "9ae3df3c33f8c836aa1adc34f79c5de4fd620dee5da96cef26015b0cec186c9b"
+      "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
+      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
+      "filename": "magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
+      "sha256": "172bef2ab1a47bb5d64fbe12272e24b95cce5c2c919b770f3969ad98f8f8d7ea"
     }
   ]
 }

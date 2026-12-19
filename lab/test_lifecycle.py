@@ -8,7 +8,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from lab.kas_lifecycle import (ContractFailure, block, changed_reason,
-                              netfilter_settled, plain, wait_netfilter_settled)
+                              netfilter_settled, plain, wait_netfilter_settled,
+                              wait_services)
 
 
 class LifecycleDataTests(unittest.TestCase):
@@ -36,6 +37,37 @@ class LifecycleDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ContractFailure('private UART detail')
         self.assertEqual(ContractFailure('foreign_proxy_changed').reason, 'foreign_proxy_changed')
+
+    def test_wait_services_settles_transient_duplicate_before_accepting_one(self):
+        from lab import kas_lifecycle as lifecycle
+
+        class Guest:
+            def __init__(self, responses):
+                self.responses = list(responses)
+
+            def execute(self, text, timeout=30):
+                return self.responses.pop(0)
+
+        guest = Guest([(0, "101 102\n103", ""), (0, "101\n103", "")])
+        with mock.patch.object(lifecycle.time, "sleep"):
+            wait_services(guest, timeout=10, duplicate_grace=5)
+        self.assertEqual(guest.responses, [])
+
+    def test_wait_services_persistent_duplicate_still_fails_closed(self):
+        from lab import kas_lifecycle as lifecycle
+
+        clock = [0.0]
+
+        class Guest:
+            def execute(self, text, timeout=30):
+                clock[0] += 10
+                return 0, "101 102\n103", ""
+
+        with mock.patch.object(lifecycle.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(lifecycle.time, "sleep"):
+            with self.assertRaises(ContractFailure) as raised:
+                wait_services(Guest(), timeout=100, duplicate_grace=15)
+        self.assertEqual(raised.exception.reason, "native_services_duplicate")
 
     def test_changed_reason_localizes_the_changed_resource(self):
         state = {'files': {'/opt/etc/crontab': 'a', '/opt/etc/mihomo/config.yaml': 'a'},
