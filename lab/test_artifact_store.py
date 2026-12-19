@@ -117,12 +117,19 @@ class ArtifactStoreTests(unittest.TestCase):
     def setUp(self):
         self.policy = load_policy()
 
-    def test_empty_repository_manifest_is_valid_and_restore_is_noop(self):
+    def test_committed_manifest_is_valid_and_empty_restore_is_noop(self):
         manifest = load_manifest(DEFAULT_MANIFEST, policy=self.policy)
         self.assertEqual(manifest["repository"], TARGET_REPOSITORY)
-        self.assertEqual(manifest["releases"], [])
+        self.assertTrue(manifest["releases"])
+        self.assertTrue(any(release["objects"] for release in manifest["releases"]))
         with tempfile.TemporaryDirectory() as td:
-            report = restore_from_release_store(DEFAULT_MANIFEST, ContentStore(Path(td) / "store"))
+            empty = write_manifest(Path(td), {
+                "schema": 1,
+                "repository": TARGET_REPOSITORY,
+                "policy": "lab/artifact-policy.json",
+                "releases": [],
+            })
+            report = restore_from_release_store(empty, ContentStore(Path(td) / "store"))
             self.assertTrue(report["ok"])
             self.assertEqual(report["summary"]["total"], 0)
 
