@@ -139,9 +139,14 @@ upstream drift только формирует предложения repin и �
 Восстановленные в `--store` объекты проверяются обновлённым
 `python3 -m lab.dependency_preflight --profile <имя> --reproducibility --store ...`
 без обращения к upstream.
-Удалённый репозиторий хранилища не создаётся, реальные пакеты не публикуются
-до согласования лицензий и политики хранения. Подробности, лицензионная
-матрица, лимиты GitHub и оценка затрат:
+Приватный репозиторий хранилища `saymer-alt/router-emulator-lab-assets` создан
+с immutable releases; в release `cas-20261219-batch1` опубликовано 5 ALLOWED
+OSS-объектов (Router Emulator 3.8/4.1 + presets, MediaMTX), а
+`lab/artifact-store.lock.json` наполнен. Остальные зависимости получили статус
+UNKNOWN/DENIED и не публикуются до подтверждения лицензионных обязательств.
+Подробности, лицензионный реестр, результаты restore/backup/Reproducibility:
+[`docs/RE-DEPENDENCY-05.md`](../docs/RE-DEPENDENCY-05.md),
+[`docs/RE-DEPENDENCY-05-registry.tsv`](../docs/RE-DEPENDENCY-05-registry.tsv),
 [`docs/RE-DEPENDENCY-03.md`](../docs/RE-DEPENDENCY-03.md).
 
 ## Последующие задачи
