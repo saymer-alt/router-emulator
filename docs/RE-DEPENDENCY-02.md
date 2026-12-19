@@ -106,3 +106,82 @@ HTTPS-загрузкой с локальной проверкой размера
 - SHA-256 и fail-closed проверки не ослаблялись; автоматический repin не реализовывался.
 - Feed `bin.entware.net` и `bin.magitrickle.dev` могут смениться повторно — preflight
   обнаружит расхождение как `UPSTREAM_DRIFT`/`MISSING` до дорогих стадий CI.
+
+## 6. RE-DEPENDENCY-02A — разбор двух отказов CI после push `c6eabda`
+
+Независимая проверка подтвердила 4/6 SUCCESS на `c6eabda`:
+
+| Workflow | Run | Итог |
+|---|---|---|
+| Keenetic lab | 50489942064 | success |
+| KNVR native Entware | 50489942091 | success |
+| MT7621 KAS base MIPSel | 50489942095 | success |
+| Build/release | 50489942063 | success |
+| MT7621 Ported | 50489942134 | failure (job `Real MT7621 guest (entware)`) |
+| Ported authenticated Entware KAS | 50489942126 | failure (job `ported-lab`) |
+
+### 6.1 MT7621 Ported, job 155790163787
+
+- Dependency Preflight: `29/29 VERIFIED`; boot job (`155790163594`) — SUCCESS; entware job прошёл сборку QEMU,
+    получение ассетов, сборку NAND и 21 из 22 шагов сценария.
+- Отказ: шаг 22 `telnet` (`lab/scenarios/ported-mt7621-entware-tz-skip.json`, последовательность
+    `admin` / `{password}` / `system reboot`, ожидание `Activated system reboot`):
+    `TimeoutError: telnet marker not reached` (120.27 с; все wait_serial/SSH шаги до него PASS,
+    включая `opkg install bash`, `bash --version`, `MARK42`).
+- Сценарий и telnet-реализация в `lab/run.py` не менялись с 15–16 ноября (последние успешные прогоны
+    MT7621: 43833320537 / 43814802209); между `362bf8a` и `c6eabda` (и между `14ae2c1` и `c6eabda`)
+    `lab/run.py`, сценарии и workflow не менялись; изменились только MIPS lock-файлы (repin).
+- Секция failure в `report.json`: `"TimeoutError: telnet marker not reached"`. Это же поведение уже
+    фиксировалось 2026-11-14 (commit `2c31f10`): сессия telnetd/NDM CLI принимает TCP, но не отвечает,
+    а новое соединение несколькими секундами позже работает; тот же симптом дают известные паузы slirp
+    hostfwd (Issue #121). Прежний обход — только `sleep 15` в одном сценарии, reconnect не делался.
+- Классификация: **предсуществующий дефект лабораторного telnet-клиента** (не регрессия PR #123 и не
+    изменение зависимостей: 29/29 VERIFIED, зависимости в госте не участвуют).
+- Минимальное исправление (`lab/run.py`): тихий принятый telnet-сеанс (без единого байта от гостя
+    `TELNET_STALL_SECONDS=15` с) переоткрывается на том же шаге до истечения `timeout_sec`; критерий
+    приёмки не ослаблен — ответ по-прежнему обязан быть получен и совпасть с `expect`, подключение только
+    на 127.0.0.1, таймаут шага не увеличен. Добавлен тест `test_telnet_silent_session_reconnects_after_stall`.
+
+### 6.2 Ported KAS, job 155790163424
+
+- `KAS INSTALL DIAGNOSTIC: exit=0 ok_done=True ... warn=0 fail=0`; `KAS WATCHDOG` PASS;
+    `KAS DOCTOR: BLOCKED` (`doctor_ok=33, doctor_warn=2, doctor_fail=0`) — в успешных прогонах
+    50475807866, 50477078670, 362bf8a и 14ae2c1 Doctor имеет тот же результат `33/2/0` и
+    `KAS_DOCTOR=BLOCKED (doctor_warning)` при общем `ok`, поэтому Doctor не является причиной отказа.
+    `KAS IDEMPOTENCE` PASS, `KAS INSTALL INTERRUPTION` PASS,
+    `BASELINE_REBOOT_PRE_CONTRACT` → `BASELINE_REBOOT_RESET_SENT` → `BASELINE_REBOOT_POST_CONTRACT` — на
+    пост-контракте `CONTROLLER EXCEPTION: ContractFailure: native_services_duplicate`, `KAS_REBOOT=FAIL
+    runner_failure`.
+- Успешные 50475807866 (`ecf241e`) и 50477078670 (`362bf8a`) на том же сценарии прошли
+    `KAS_REBOOT=services_restored_after_reboot` (код PR #123 не менялся относительно `362bf8a`).
+    Единственное отличие текущей ветки: MagiTrickle-пины `0.9.2-1 → 0.9.3-1` (в main с `ecf241e` были
+    уже `0.9.2-1`, и оба успешных прогона шли на `0.9.2-1`). В 0.9.3-1 по сравнению с 0.9.2-1 изменены
+    только web/API/config (diff `start.go`, `http.go`, фронтенд), `S99magitrickle`/`magitrickled`
+    старт-логика и `magitrickle.conf` идентичны; в IPK 0.9.3-1 процесс тот же, `magitrickled` — один
+    PID-замок. Поэтому повторный запуск на reboot наиболее вероятно вызван тем же недетерминированным
+    boot-стартом (rc.unslung + смена конфигурации), а не 0.9.3-1 по существу.
+- Классификация: **предсуществующая нестабильность лабораторной среды ported/KAS** (сбой сразу после
+    reboot-контракта, аналогично Issue #41), не регрессия логики PR #123 и не подтверждённый дефект
+    MagiTrickle 0.9.3-1: старт-скрипт, PID-замок и конфигурация сервиса в 0.9.2-1 и 0.9.3-1 одинаковы,
+    а успешные прогоны с тем же KAS-ревизией на main проходили reboot. Точная причина кратковременного
+    второго PID по санитизированным логам не видна (приватный для отчёта вывод не публикуется);
+    исправление не ослабляет проверку, поскольку сохраняющийся дубликат по-прежнему FAIL.
+- Минимальное исправление (`lab/kas_lifecycle.py: wait_services`): при коротком транзиентном дубликате
+    PID (≤15 с, например завершающийся проигравший второй экземпляр) ожидание повторяется тем же
+    циклом; сохраняющийся дубликат по-прежнему завершается `ContractFailure('native_services_duplicate')`,
+    ожидание готовности `native_services_not_ready` не изменено. Добавлены тесты
+    `test_wait_services_settles_transient_duplicate_before_accepting_one` и
+    `test_wait_services_persistent_duplicate_still_fails_closed`.
+
+### 6.3 Тесты и ограничения (RE-DEPENDENCY-02A)
+
+- `python3 -m unittest lab.test_runner lab.test_lifecycle lab.test_content_store
+  lab.test_dependency_preflight lab.test_mt7621_kas_base_deps lab.test_mt7621_kas_smoke
+  lab.test_mt7621_gates lab.test_gates -q` → **229 tests OK (skipped=1)**; отдельно
+  `lab.test_mt7621_gates` — 91 OK; прежний блок 11 модулей — 115 OK (skipped=1).
+- Полный `python3 -m unittest discover -s lab -p 'test*.py' -q` → Ran 367 tests, единственная ошибка —
+  известная локальная TLS-проверка `test_kas_mirror.test_committed_sources_remain_data_and_tls_checks_hostname`
+  (`SSLCertVerificationError` на хосте, как в RE-DEPENDENCY-01), skipped=3.
+- Зависимости повторно не актуализировались; SHA-256 и fail-closed проверки не ослаблялись.
+- VERSION 4.2, main, PR #124 не изменялись; PR #123 не сливался (Draft/Open); GitHub-авторизация
+  сохранена; фоновых задач и watch не было.
