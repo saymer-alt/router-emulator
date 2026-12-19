@@ -384,6 +384,59 @@ class InteractiveStepTests(unittest.TestCase):
         finally:
             server.close()
 
+    def test_telnet_silent_session_reconnects_after_stall(self):
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(10)
+        port = server.getsockname()[1]
+        server.listen(4)
+        connections = []
+
+        def handler(conn, index):
+            try:
+                if index == 0:
+                    # TCP accepted, NDMS CLI never answers on this session.
+                    conn.settimeout(2)
+                    while conn.recv(1024):
+                        pass
+                    return
+                conn.sendall(b"\xff\xfd\x01\x1b[K(config)> \x1b[K")
+                data = b""
+                conn.settimeout(5)
+                while b"show version\n" not in data:
+                    chunk = conn.recv(1024)
+                    if not chunk:
+                        return
+                    data += chunk
+                conn.sendall(b"\r\nrelease: 5.01.C.8.0-2\r\n(config)> \x1b[K")
+                time.sleep(0.2)
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        def worker():
+            index = 0
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                connections.append(conn)
+                threading.Thread(target=handler, args=(conn, index), daemon=True).start()
+                index += 1
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            with patch.object(runner, "TELNET_STALL_SECONDS", 0.2):
+                step = {"action": "telnet", "port": port,
+                        "greeting": r"\(config\)>", "send": "show version",
+                        "expect": "release:", "timeout_sec": 5}
+                self.step_run(step, port)
+            self.assertGreaterEqual(len(connections), 2)
+        finally:
+            server.close()
+
     def test_telnet_refuses_unforwarded_port(self):
         step = {"action": "telnet", "port": 9999, "greeting": "x",
                 "timeout_sec": 1}

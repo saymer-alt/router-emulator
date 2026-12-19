@@ -32,6 +32,12 @@ ALLOWED_EVIDENCE = {
     "KEENETICOS_VIRTUAL",
 }
 
+# An NDMS CLI session can accept TCP and then stay silent (the 2026-11-14
+# telnetd/ndm-CLI settle issue, commit 2c31f10): a fresh connection a few
+# seconds later works. A slirp hostfwd stall behaves the same way from the
+# host side. Reconnect on silence, but keep the same verified-answer rule.
+TELNET_STALL_SECONDS = 15.0
+
 
 def load_scenario(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -261,6 +267,7 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
     pending = b""
     greeted = greeting is None
     last_send = 0.0
+    last_rx = time.monotonic()
     try:
         while time.monotonic() < until:
             ensure_running()
@@ -269,6 +276,7 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                     sock = socket.create_connection(("127.0.0.1", port),
                                                     timeout=3)
                     sock.settimeout(0.5)
+                    last_rx = time.monotonic()
                 # Send before recv: a quiet CLI session must not block the
                 # next item of the sequence (recv timeouts would otherwise
                 # deadlock a session that answers only after the last item).
@@ -282,6 +290,15 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                     return  # greeting-only step: prompt reached
                 chunk = sock.recv(65536)
             except socket.timeout:
+                if sock is not None and time.monotonic() - last_rx >= TELNET_STALL_SECONDS:
+                    sock.close()
+                    sock = None
+                    pending = b""
+                    greeted = greeting is None
+                    last_send = 0.0
+                    queue = [substitute_credentials(item, credentials)
+                             for item in send_items(step)]
+                    time.sleep(0.5)
                 continue
             except OSError:
                 if sock is not None:
@@ -307,6 +324,7 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                          for item in send_items(step)]
                 time.sleep(0.5)
                 continue
+            last_rx = time.monotonic()
             pending = (pending + cleaner.feed(chunk))[-1048576:]
             if not greeted:
                 match = greeting.search(pending)
