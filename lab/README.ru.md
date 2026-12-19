@@ -106,6 +106,31 @@ lock-файлам, проверка метаданных, локальных п�
 автоматически. Подробности, инвентаризация и ограничения:
 [`docs/RE-DEPENDENCY-01.md`](../docs/RE-DEPENDENCY-01.md).
 
+## Постоянное хранилище артефактов (RE-DEPENDENCY-03)
+
+Для воспроизводимости после очистки runner и ротации внешних feed добавлены
+инструменты постоянного SHA-256 хранилища на GitHub Releases и офлайн-копии
+на MOSTech (политика default-deny, только JSON-манифесты в Git, бинарники в
+Git не добавляются):
+
+```bash
+python3 -m lab.artifact_store validate-manifest --manifest lab/artifact-store.lock.json
+python3 -m lab.artifact_store restore --manifest lab/artifact-store.lock.json --store .lab-deps
+python3 -m lab.artifact_store backup --manifest lab/artifact-store.lock.json \
+  --store .lab-deps --backup-root /path/on/MOSTech/router-emulator-lab-assets-backup
+python3 -m lab.artifact_store restore-backup \
+  --backup-root /path/on/MOSTech/router-emulator-lab-assets-backup --store .lab-deps
+python3 -m lab.upstream_audit --profile all --json-out /tmp/upstream-audit.json
+```
+
+`restore` требует проверенный SHA-256 (токен только `Contents: Read` из
+`LAB_ARTIFACT_STORE_TOKEN`); `restore-backup` работает без GitHub; аудит
+upstream drift только формирует предложения repin и не изменяет lock-файлы.
+Удалённый репозиторий хранилища не создаётся, реальные пакеты не публикуются
+до согласования лицензий и политики хранения. Подробности, лицензионная
+матрица, лимиты GitHub и оценка затрат:
+[`docs/RE-DEPENDENCY-03.md`](../docs/RE-DEPENDENCY-03.md).
+
 ## Последующие задачи
 
 1. Убедиться, что сценарий OpenWrt успешно дошёл до **второй** проверки HTTP
