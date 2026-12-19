@@ -171,13 +171,23 @@ def block(config, header):
     raise RuntimeError('native configuration block missing')
 
 
-def wait_services(guest, timeout=360):
+def wait_services(guest, timeout=360, duplicate_grace=15.0):
     until = time.monotonic() + timeout
+    duplicate_since = None
     while time.monotonic() < until:
         code, output, errors = guest.execute('pidof mihomo; pidof magitrickled')
         rows = output.splitlines()
         if any(len(line.split()) > 1 for line in rows):
-            raise ContractFailure('native_services_duplicate')
+            # A boot-time double start can briefly show a losing second PID
+            # (or its zombie) while one daemon exits; a persistent duplicate
+            # is still a contract failure after the bounded settle window.
+            if duplicate_since is None:
+                duplicate_since = time.monotonic()
+            if time.monotonic() - duplicate_since >= duplicate_grace:
+                raise ContractFailure('native_services_duplicate')
+            time.sleep(1)
+            continue
+        duplicate_since = None
         if code == 0 and len(rows) == 2 and all(len(line.split()) == 1 and line.strip().isdigit() for line in rows):
             return
         time.sleep(3)
