@@ -86,12 +86,68 @@ JSON в `lab/scenarios/` — массив шагов:
 `reset` (HMP `system_reset`), `sleep`.
 У каждого ожидания свой timeout; общий лимит задаётся `--max-seconds`.
 После reset прошлый UART-лог **не может** засчитаться как новая загрузка.
+Для `telnet` молчащий/оборванный сеанс переоткрывается только пока на нём не была
+передана ни одна изменяющая состояние команда (диагностикой считаются только
+`show …`); иначе шаг завершается `RuntimeError: telnet_no_safe_replay`, а ответ
+по-прежнему обязан точно совпасть с `expect`.
 
 `evidence` фиксируется в результате:
 `OPENWRT_QEMU_SMOKE`,
 `KEENETIC_PORTED_EXPERIMENTAL`,
 `KEENETICOS_VIRTUAL`. Даже `PASS` не повышает степень доказательности
 автоматически и не разрешает релиз KAS/KNVR/KeenWhite.
+
+## Проверка целостности зависимостей до QEMU
+
+Перед дорогостоящими лабораторными этапами CI выполняет
+`python3 -m lab.dependency_preflight --profile <имя>`: единый проход по
+lock-файлам, проверка метаданных, локальных проверенных копий и upstream,
+человекочитаемый и JSON-отчёт. Любой статус кроме `VERIFIED` завершает шаг
+с ошибкой (fail closed) до сборки QEMU и запуска гостя. Проверенные байты
+складываются в локальное SHA-256 content-addressed хранилище
+(`--store`, `LAB_DEPENDENCY_STORE`); существующие объекты не
+перезаписываются, lock-файлы не изменяются и новый hash не принимается
+автоматически. Два режима: **Reproducibility** (`--reproducibility`, включён
+в CI) считает проверенную локальную копию достаточной независимо от
+доступности/дрейфа upstream и блокирует запуск при повреждённой или
+отсутствующей обязательной копии; **Upstream Audit** (по умолчанию) выявляет
+изменения, исчезновение пакетов и расхождения контрольных сумм и
+переиспользуется read-only аудитом PR #124. Подробности, инвентаризация и
+ограничения: [`docs/RE-DEPENDENCY-01.md`](../docs/RE-DEPENDENCY-01.md) и
+[`docs/RE-DEPENDENCY-02.md`](../docs/RE-DEPENDENCY-02.md).
+
+## Постоянное хранилище артефактов (RE-DEPENDENCY-03)
+
+Для воспроизводимости после очистки runner и ротации внешних feed добавлены
+инструменты постоянного SHA-256 хранилища на GitHub Releases и офлайн-копии
+на MOSTech (политика default-deny, только JSON-манифесты в Git, бинарники в
+Git не добавляются):
+
+```bash
+python3 -m lab.artifact_store validate-manifest --manifest lab/artifact-store.lock.json
+python3 -m lab.artifact_store restore --manifest lab/artifact-store.lock.json --store .lab-deps
+python3 -m lab.artifact_store backup --manifest lab/artifact-store.lock.json \
+  --store .lab-deps --backup-root /path/on/MOSTech/router-emulator-lab-assets-backup
+python3 -m lab.artifact_store restore-backup \
+  --backup-root /path/on/MOSTech/router-emulator-lab-assets-backup --store .lab-deps
+python3 -m lab.upstream_audit --profile all --json-out /tmp/upstream-audit.json
+```
+
+`restore` требует проверенный SHA-256 (токен только `Contents: Read` из
+`LAB_ARTIFACT_STORE_TOKEN`); `restore-backup` работает без GitHub; аудит
+upstream drift только формирует предложения repin и не изменяет lock-файлы.
+Восстановленные в `--store` объекты проверяются обновлённым
+`python3 -m lab.dependency_preflight --profile <имя> --reproducibility --store ...`
+без обращения к upstream.
+Приватный репозиторий хранилища `saymer-alt/router-emulator-lab-assets` создан
+с immutable releases; в release `cas-20261219-batch1` опубликовано 5 ALLOWED
+OSS-объектов (Router Emulator 3.8/4.1 + presets, MediaMTX), а
+`lab/artifact-store.lock.json` наполнен. Остальные зависимости получили статус
+UNKNOWN/DENIED и не публикуются до подтверждения лицензионных обязательств.
+Подробности, лицензионный реестр, результаты restore/backup/Reproducibility:
+[`docs/RE-DEPENDENCY-05.md`](../docs/RE-DEPENDENCY-05.md),
+[`docs/RE-DEPENDENCY-05-registry.tsv`](../docs/RE-DEPENDENCY-05-registry.tsv),
+[`docs/RE-DEPENDENCY-03.md`](../docs/RE-DEPENDENCY-03.md).
 
 ## Последующие задачи
 
