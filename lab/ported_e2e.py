@@ -61,12 +61,17 @@ def run_entware(args, private, credentials, coldboot, evidence):
     write_at(files, CONFIG_OFFSET, config_image(synthetic_config(secret['username'], secret['password'], entware_config())))
     image, mirror = private / 'opt.img', private / 'mirror'
     build(image, mirror, private / 'cache', credentials)
-    if args.stage != 'entware':
+    if args.stage not in ('entware', 'knvr'):
         add_packages(mirror, private / 'cache', Path(__file__).with_name('kas-packages.lock.json'))
+    if args.stage == 'knvr':
+        add_packages(mirror, private / 'cache', Path(__file__).with_name('knvr-packages.lock.json'))
     tls = None
-    if args.stage == 'kas':
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
         from lab.kas_mirror import KASMirror
         tls = KASMirror(args.kas_dir, args.kas_ref, private, private / 'cache')
+        if args.stage == 'kas-update':
+            from lab.kas_update_e2e import inject_release_routes
+            inject_release_routes(tls)
     completed = {'ok': True}
     steps = coldboot + [wait('Core::Server: system ready', 240),
         {'action': 'wait_serial', 'pattern': r'\[5/5\] "Entware" installed!',
@@ -78,6 +83,9 @@ def run_entware(args, private, credentials, coldboot, evidence):
     def probes(**context):
         guest = Guest(credentials, private, deadline=context['deadline'])
         try:
+            if args.stage == 'knvr':
+                # Callback runs only after all native coldboot/install waits.
+                evidence.set('BOOT_READY', 'PASS', 'boot_stages_observed')
             guest.connect(120)
             marker = guest.entware()
             print('ENTWARE: native shell, real EXT4 and pinned opkg database verified', flush=True)
@@ -91,6 +99,10 @@ def run_entware(args, private, credentials, coldboot, evidence):
             print('ENTWARE: authenticated SSH, filesystem and packages survived reset', flush=True)
             if args.stage == 'entware':
                 return
+            if args.stage == 'knvr':
+                from lab.knvr_e2e import lifecycle
+                completed['ok'] = lifecycle(guest, args, evidence, context, private, cameras)
+                return
             phase['name'] = 'KAS_PREFLIGHT'
             evidence.set('KAS_PREFLIGHT', 'NOT_TESTED', 'unattempted')
             guest.command('opkg update && opkg install ca-bundle curl jq iptables ip-full nano cron socat', timeout=240)
@@ -102,20 +114,103 @@ def run_entware(args, private, credentials, coldboot, evidence):
                 completed['ok'] = False
                 return
             print('KAS PREFLIGHT: native runtime capabilities verified', flush=True)
-            if args.stage == 'kas':
-                from lab.kas_lifecycle import lifecycle
-                completed['ok'] = lifecycle(guest, tls, args.kas_ref, evidence, context, private, phase)
+            if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
+                if args.stage == 'kas' and args.profile == 'legacy-bridge':
+                    from lab.kas_lifecycle import legacy_bridge_phase
+                    completed['ok'] = legacy_bridge_phase(
+                        guest, tls, args.kas_ref, evidence, phase,
+                        with_ip_global=args.legacy_ip_global == 'true')
+                    return
+                if args.stage == 'web':
+                    from lab.kas_web_e2e import lifecycle
+                    def reboot_web():
+                        # Native KeeneticOS reboot, real Entware startup and
+                        # authenticated SSH reconnect. Print only fixed phase
+                        # identifiers and exception classes, NEVER guest text.
+                        reboot_phase = 'SAVE_CONFIG'
+                        try:
+                            guest.command('/bin/ndmc -c "system configuration save"; sync',
+                                          timeout=30)
+                            reboot_phase = 'CLOSE_SSH'
+                            guest.close()
+                            reboot_phase = 'SEND_RESET'
+                            send_monitor(context['monitor'], 'system_reset')
+                            reboot_phase = 'WAIT_RESET'
+                            time.sleep(5)
+                            reboot_phase = 'CONNECT_SSH'
+                            guest.connect(300)
+                            reboot_phase = 'CHECK_ENTWARE'
+                            # SSH may recover before all native Entware startup.
+                            # Retry the original full contract without skipping guards.
+                            for attempt in range(30):
+                                try:
+                                    guest.entware(marker)
+                                    break
+                                except RuntimeError as detail:
+                                    if attempt == 29:
+                                        categories = {
+                                            'lab SSH configuration is not reboot-safe': 'SSH_CONFIG',
+                                            'guest ABI mismatch': 'ABI',
+                                            'native shell privilege mismatch': 'PRIVILEGES',
+                                            'opt is not a mounted EXT4 filesystem': 'OPT_MOUNT',
+                                            'native opkg execution failed': 'OPKG',
+                                            'package ABI not configured': 'PACKAGE_ABI',
+                                            'real opkg database differs from pinned bootstrap': 'PACKAGE_DATABASE',
+                                            'EXT4 marker did not survive reboot': 'PERSISTENCE',
+                                            'guest probe returned nonzero': 'PROBE_NONZERO',
+                                        }
+                                        print('KAS WEB REBOOT: Entware check failure category=' +
+                                              categories.get(str(detail), 'OTHER_RUNTIME'),
+                                              flush=True)
+                                        raise
+                                    time.sleep(2)
+                            print('KAS WEB REBOOT: guest SSH and EXT4 persistence PASS',
+                                  flush=True)
+                        except Exception as error:
+                            # An explicit stage separates a VM/controller reset
+                            # problem from an actual Web autostart regression.
+                            error_type = (
+                                'TIMEOUT' if isinstance(error, TimeoutError)
+                                else 'PROBE_ERROR' if isinstance(error, RuntimeError)
+                                else 'CONTROLLER_ERROR')
+                            print('KAS WEB REBOOT: FAIL at %s (%s)' %
+                                  (reboot_phase, error_type), flush=True)
+                            raise
+                    completed['ok'] = lifecycle(
+                        guest, tls, args.kas_ref, evidence, args.web_bin,
+                        reboot=reboot_web)
+                elif args.stage == 'web-filter':
+                    from lab.kas_filter_e2e import lifecycle
+                    completed['ok'] = lifecycle(
+                        guest, tls, args.kas_ref, evidence, args.web_bin)
+                elif args.stage == 'kas':
+                    from lab.kas_lifecycle import lifecycle
+                    completed['ok'] = lifecycle(guest, tls, args.kas_ref, evidence, context, private, phase)
+                elif args.stage == 'kas-update':
+                    from lab.kas_update_e2e import kas_update
+                    completed['ok'] = kas_update(guest, tls, args.kas_ref, evidence, context, private, phase)
+                else:
+                    from lab.uninstall_packages_e2e import uninstall_packages
+                    completed['ok'] = uninstall_packages(guest, tls, args.kas_ref, evidence, context, private, phase)
         finally:
             guest.close()
 
     with ExitStack() as stack:
+        cameras = None
+        archive = None
+        if args.stage == 'knvr':
+            from lab.knvr_e2e import archive_image
+            from lab.knvr_rtsp import Cameras
+            archive = archive_image(private / 'archive.img')
+            cameras = stack.enter_context(Cameras(args.mediamtx, private))
         tls_port = stack.enter_context(tls) if tls else None
         port = stack.enter_context(Mirror(mirror, tls.http_routes if tls else None))
         result = run(SimpleNamespace(scenario=scenario, emulator_root=args.emulator_root,
             nand_dir=nand, output_dir=private / 'entware-uart', max_seconds=2400,
             preset='cudy-wr3000p-v1', lan_forwards='8080:80;8022:222',
-            opt_image=image, mirror_port=port, mirror_tls_port=tls_port, after_scenario=probes))
-        if result == 0 and completed['ok'] and args.stage == 'kas':
+            opt_image=image, archive_image=archive, rtsp_port=cameras.port if cameras else None,
+            mirror_port=port, mirror_tls_port=tls_port, after_scenario=probes))
+        if result == 0 and completed['ok'] and args.stage == 'kas' and args.profile == 'baseline':
             # A separate copy of the pre-install snapshot exercises collision
             # handling without changing the clean profile's nine gate results.
             from lab.kas_lifecycle import foreign_profile
@@ -136,12 +231,26 @@ def main():
     parser.add_argument('--nand-dir', required=True)
     parser.add_argument('--private-dir', required=True)
     parser.add_argument('--report-dir', required=True)
-    parser.add_argument('--stage', choices=('entware', 'preflight', 'kas'), default='kas')
+    parser.add_argument('--stage', choices=('entware', 'preflight', 'kas', 'uninstall-packages', 'kas-update', 'knvr', 'web', 'web-filter'), default='kas')
+    parser.add_argument('--legacy-ip-global', choices=('true', 'false'), default='false',
+                        help='legacy-bridge profile A/B: pre-seed Proxy0 with '
+                             "'ip global auto' as the production create does")
+    parser.add_argument('--profile', choices=('baseline', 'legacy-bridge'), default='baseline',
+                        help='kas stage profile: full lifecycle (baseline) or the issue #50 '
+                             'fresh-Entware + surviving legacy-compatible Proxy0 fixture')
+    parser.add_argument('--web-bin')
+    parser.add_argument('--knvr-dir')
+    parser.add_argument('--knvr-ref')
+    parser.add_argument('--mediamtx')
     parser.add_argument('--kas-dir')
     parser.add_argument('--kas-ref', default='6dd6438e2b64bad0fe9205ab6575795f808dabd8')
     args = parser.parse_args()
-    if args.stage == 'kas' and not args.kas_dir:
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter') and not args.kas_dir:
         parser.error('--kas-dir is required for actual KAS execution')
+    if args.stage in ('web', 'web-filter') and not args.web_bin:
+        parser.error('Web stages require --web-bin for the pinned ARM64 binary')
+    if args.stage == 'knvr' and not all((args.knvr_dir, args.knvr_ref, args.mediamtx)):
+        parser.error('KNVR requires --knvr-dir, --knvr-ref and --mediamtx')
     private = Path(args.private_dir).resolve()
     if private.exists():
         parser.error('private workspace must be new')
@@ -157,13 +266,18 @@ def main():
     evidence.reference('keenboot_sha256', '8b8615b345d912187853fea6bef6b1868760fd52ed92ba7c3a380ad5533cbf08')
     for name, filename in (('entware_lock_sha256', 'entware.lock.json'), ('kas_assets_lock_sha256', 'kas-assets.lock.json')):
         evidence.reference(name, hashlib.sha256(Path(__file__).with_name(filename).read_bytes()).hexdigest())
-    if args.stage == 'kas':
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
         evidence.reference('kas_commit', args.kas_ref)
     try:
         nand = private / 'nand'
         shutil.copytree(args.nand_dir, nand)
         credentials = provision(nand, private / 'credentials')
         coldboot = json.loads(Path(__file__).with_name('scenarios').joinpath('ported-wr3000p-firstboot.json').read_text())['steps']
+        if args.stage == 'knvr':
+            # Consumer tests authenticate real Entware SSH and reset it below.
+            # The independent platform workflow owns the extra NDM CLI cycle;
+            # do not claim AUTH_READY for a console protocol we did not run.
+            return run_entware(args, private, credentials, coldboot, evidence)
         steps = coldboot + login_steps()
         steps += [send('system configuration save'), wait(r'\(config\)>', 60), {'action': 'reset'}]
         steps += coldboot + login_steps()

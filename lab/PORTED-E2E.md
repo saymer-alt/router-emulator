@@ -1,9 +1,9 @@
 # WR3000P Ported laboratory
 
-This branch starts at `e38cf0ce0c15ba0ccdf9976e5b16e268956e6d0a`.
-It uses the Router Emulator 3.8 wrapper/presets, compatible KeenBOOT KB-41 and
+The lab uses the Router Emulator 4.1 release assets and the current checkout's
+wrapper/preset, compatible KeenBOOT KB-41 and
 the unchanged Ported 5.1.8 FIT, all checked by SHA256. E3 requires the minimal
-FE IRQ fix in patch 0059, built on pinned QEMU v10.1.0 commit
+FE IRQ fix in patch 0064 (renumbered after upstream patch-number collisions), built on pinned QEMU v10.1.0 commit
 `f8b2f64e2336a28bf0d50b6ef8a7d8c013e9bcf3` plus this repository's patch series.
 Only AArch64 is built; CI caches it by the exact patch-series hash.
 
@@ -73,7 +73,7 @@ frames reaching the virtual LAN, while native `show ip arp` stayed empty.
 
 A disposable MMIO experiment changing only FE_INT_GRP to `0x21021000` immediately
 restored the native SSH banner. This diagnosis is not an E3 acceptance run.
-Patch 0059 compares only nibbles for modeled interrupt sources. It preserves
+The FE IRQ patch compares only nibbles for modeled interrupt sources. It preserves
 the separate newer SDK layout `0x210ffff2`; the exact production C helper is
 compiled and tested for reset, mainline, Keenetic and SDK values.
 
@@ -197,6 +197,48 @@ a typed contract violation (`foreign_proxy_changed`, `foreign_cron_changed`,
 `native_socks_not_ready`, `native_command_failed`, and similar allowlisted
 reasons), or `runner_failure` for a controller defect. Guest text, UART output
 and configuration stay private in every label.
+
+## kas-update stage: the unified updater transaction (Stage 2B)
+
+`stage=kas-update` proves the real `kas-update.sh --apply` transaction before
+any physical-router attempt. After the ordinary install at the pinned KAS
+commit, the guest downloads `kas-update.sh` itself over the verified TLS
+mirror (digest-checked against the pinned blob) and runs the same scenarios
+an operator would, delegating every mutation to the committed
+`update-watchdog.sh`. The historical v1.8.6 watchdog body enters the lab as
+a SHA256-pinned fixture (`63d99cf5…`) served at its real
+raw.githubusercontent.com path through the same CA-verified transport.
+
+Ten checks publish under fixed labels: `KAS_UPDATE_RELEASE_UPGRADE`
+(v1.8.6 body → channel body; `--check` exit 1 with a recognized baseline,
+`--apply` exit 0, `apply verified`, canonical equals the channel digest,
+755, wrapper and crontab intact), `KAS_UPDATE_NOOP` (no-op leaves the
+ls -lidn identity unchanged), `KAS_UPDATE_IDEMPOTENT` (repeat applies run no
+second updater download), `KAS_UPDATE_NETFAIL_REFUSAL` (an unresolvable
+channel ref: `--check` 2/UNKNOWN, `--apply` 1, files byte-identical),
+`KAS_UPDATE_MODIFIED_REFUSAL` (a marker-keeping local edit is UNRECOGNIZED;
+`--apply --yes` refuses, the modified body is preserved, then restored),
+`KAS_UPDATE_FOREIGN_CRON_REVIEW` (an unknown full watchdog at the cron path:
+REVIEW REQUIRED, refusal, wrapper and crontab preserved, then restored),
+`KAS_UPDATE_COMMIT_FAILURE` (an injected unreadable crontab: the kas-update
+front end itself refuses before any transaction - `--check` 2/REVIEW,
+`--apply` 1 - and the delegated transactional updater driven directly under
+the same fault exits 1 after its own atomic binary commit with the old file
+already replaced; recovery via kas-update completes), `KAS_UPDATE_BUSY_REFUSAL` (a
+live foreign lifecycle-lock owner: refusal, no state change),
+`KAS_UPDATE_INERTNESS` (config.yaml digest, opkg package list, service
+counts, bypass rule count, ownership ledger and wrapper digest unchanged
+across the whole stage) and `KAS_UPDATE_EXITCODES` (the observed guest exit
+codes must equal the published table exactly).
+
+A PASS asserts the measured guest state — digests, permissions, identity
+lines and exit codes — never the presence of a log substring alone. The
+stage gate is `KAS_UPDATE_E2E`; the aggregate stays BLOCKED because the
+unrelated lifecycle gates are not attempted by this stage. TERM/SIGKILL and
+power-loss between the binary commit and the transaction end are NOT TESTED
+here: the ordinary watchdog updater commits each managed file individually
+and has no post-commit rollback; that contract remains with the host
+regression suite. Physical routers are never touched by this stage.
 
 ## GitHub execution and owner operation
 
