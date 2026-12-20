@@ -29,7 +29,8 @@
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "filename": "magitrickle-aarch64-Packages.gz",
-      "sha256": "8119aeb14bfd2768fb773c92511d031cf21f8f0ecb785dafa9e156498ac0eaad"
+      "sha256": "8119aeb14bfd2768fb773c92511d031cf21f8f0ecb785dafa9e156498ac0eaad",
+      "fixture": "fixtures/magitrickle-aarch64-Packages.gz"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
@@ -41,7 +42,8 @@
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "filename": "magitrickle-aarch64-kn-Packages.gz",
-      "sha256": "94adc1aced10266e79fb48a85f625bbb21e3208738f39ca70c4f4ffa99e0c148"
+      "sha256": "94adc1aced10266e79fb48a85f625bbb21e3208738f39ca70c4f4ffa99e0c148",
+      "fixture": "fixtures/magitrickle-aarch64-kn-Packages.gz"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
