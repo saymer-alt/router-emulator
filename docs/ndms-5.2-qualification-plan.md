@@ -1,5 +1,14 @@
 # NDMS 5.2.x — prospective lab qualification
-2026-12-08. PLANNED / NOT_TESTED. Reported 5.2.1 (5.02.C.1.0-1) is preview/draft, not evidence of stable availability. Reference archives: https://osvault.netcraze.ru/ and https://osvault.keenetic.ru/ ; release report not independently verified.
+
+2026-12-08. PLANNED / NOT_TESTED. Historical note: the reported 5.2.1 (5.02.C.1.0-1) preview/draft reference dates from 2026-12-08 and is historical; it is not evidence of stable availability and is not a claim about current 5.2.x availability or qualification. No claim is made about 5.2.2 or later releases. Reference archives: https://osvault.netcraze.ru/ and https://osvault.keenetic.ru/ ; release report not independently verified.
+
+> **Status update 2026-12-20:** this remains a planning document only. No NDMS 5.2.x image, release, component set or qualification run is confirmed as available or current by this document. The 5.2.1 preview information above is historical; no current 5.2.2 qualification is claimed. It does not authorize heavy builds, QEMU runs, physical-router changes, MOSTech tasks or Private KAS access.
+
+## Workspace and boundaries
+
+- Work belongs to WINDOWS-HOME: Windows artifacts, checkpoints and backups belong under `C:\AI-Test`; active Linux NAND/EXT4 and UNIX sockets belong on the native WSL2 filesystem. Reuse existing clones/artifacts where possible; do not mix with or modify `MOSTECH-WORK`.
+- Reuse the existing laboratory code and evidence before creating anything new (Simple First). A planned check is not evidence; PASS/FAIL/BLOCKED/NOT_TESTED must remain distinct.
+- Any separate Linux/MOSTech runtime work, physical-device operation, firmware migration, merge or release requires its own explicit task/OWNER GO.
 
 ## Minimal approach
 - Reuse current ARM64/MIPSel profiles, existing 5.1.x evidence, lab gates and test runner. Check whether a legally obtained compatible 5.2.x image and required components actually exist before building anything. Record image digest, target/ABI, QEMU version/profile, KAS commit and baseline. No claim that Ported represents original physical firmware.
