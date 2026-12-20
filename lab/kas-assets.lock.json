@@ -21,19 +21,19 @@
     },
     {
       "url": "https://bin.magitrickle.dev/packages/add_repo.sh",
-      "fetch_url": "https://bin.magitrickle.dev/packages/add_repo.sh",
+      "fetch_url": "https://github.com/MagiTrickle/bin.magitrickle.dev/raw/fed84eff002346de0c989507ffdb8174a471dae5/static/packages/add_repo.sh",
       "filename": "magitrickle-add-repo.sh",
-      "sha256": "23a3a5ed92da77b79a2795ad16a7769787e8c5121023599f07c3bfcd58a9e766"
+      "sha256": "dd1a6f51cea399fddd3ea7469d8d4119235b580161fa43f8999338ffe9f1f9fa"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/Packages.gz",
       "filename": "magitrickle-aarch64-Packages.gz",
-      "sha256": "20a71f60aac38160e2a31758cb5a68ba83a4dd5f40e53c765a89238d186463b9"
+      "sha256": "8119aeb14bfd2768fb773c92511d031cf21f8f0ecb785dafa9e156498ac0eaad"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
-      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
+      "fetch_url": "https://github.com/MagiTrickle/MagiTrickle/releases/download/0.9.3/magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
       "filename": "magitrickle_0.9.3-1_entware_aarch64-3.10.ipk",
       "sha256": "d8d1bcd332266e67d22eb6b7449211cf2083b423fcf421008cc7eaf7987c3010"
     },
@@ -41,11 +41,11 @@
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/Packages.gz",
       "filename": "magitrickle-aarch64-kn-Packages.gz",
-      "sha256": "ffd9901ffc2d3601affeac3df2f94cc2e70fd92c777ee56ccd2de08e70053188"
+      "sha256": "94adc1aced10266e79fb48a85f625bbb21e3208738f39ca70c4f4ffa99e0c148"
     },
     {
       "url": "http://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
-      "fetch_url": "https://bin.magitrickle.dev/packages/entware/aarch64-3.10_kn/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
+      "fetch_url": "https://github.com/MagiTrickle/MagiTrickle/releases/download/0.9.3/magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
       "filename": "magitrickle_0.9.3-1_entware_aarch64-3.10_kn.ipk",
       "sha256": "172bef2ab1a47bb5d64fbe12272e24b95cce5c2c919b770f3969ad98f8f8d7ea"
     }
