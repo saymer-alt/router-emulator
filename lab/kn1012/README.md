@@ -2,6 +2,8 @@
 
 Read [agent-contract.json](agent-contract.json) for the machine-readable workflow. This is a documentation and profile snapshot, not a new provisioning framework.
 
+> **Current main context (2026-12-21):** this runbook is a historical snapshot of the 2026-12-15 local KeeneticOS 5.1.10 base lab (`status=DOCUMENTED_LOCAL_ACCEPTANCE_NOT_CI`). The emulator's board preset remains [presets/keenetic-kn-1012.ini](../../presets/keenetic-kn-1012.ini); the included [keenetic-kn-1012.ini](keenetic-kn-1012.ini) is the historical Reset/LED profile snapshot and does not replace it. Later local KeeneticOS 5.2.2 work and its limitations are recorded in [RE-KN1012-522.md](../../docs/RE-KN1012-522.md), [RE-KN1012-522A.md](../../docs/RE-KN1012-522A.md) and [RE-KN1012-522B.md](../../docs/RE-KN1012-522B.md), with evidence under [docs/evidence-kn1012-522a](../../docs/evidence-kn1012-522a/acceptance.md); those reports do not inherit this 5.1.10 runbook's status and are not public CI or physical acceptance.
+
 ## Current evidence (2026-12-15)
 
 Local reports KN1012-05A/06/09/10A/11C/12/13 describe a successful boot and factory reset of original KeeneticOS 5.1.10, native management authentication, Entware on external EXT4 with 21 pinned base packages, selected TUN/netfilter runtime gates and cold restoration of a configured NAND + USB pair. The owner completed legal EULA/DPN and country selection in the browser. The cold check used configuration, console and HTTP evidence; the rendered browser page after restore was not independently checked. This is operator-provided local evidence, not a public CI qualification or physical-device acceptance.

@@ -32,6 +32,23 @@ ALLOWED_EVIDENCE = {
     "KEENETICOS_VIRTUAL",
 }
 
+# An NDMS CLI session can accept TCP and then stay silent (the 2026-11-14
+# telnetd/ndm-CLI settle issue, commit 2c31f10): a fresh connection a few
+# seconds later works. A slirp hostfwd stall behaves the same way from the
+# host side. Reconnect on silence, but keep the same verified-answer rule.
+TELNET_STALL_SECONDS = 15.0
+# Only explicit NDMS CLI diagnostics are side-effect free; a sequence that
+# transmitted anything else is never replayed automatically after a lost
+# session (the answer was not verified, so repeating it is uncontrolled).
+TELNET_DIAGNOSTIC_RE = re.compile(r"^\s*show\b")
+TELNET_NO_REPLAY = ("telnet session lost after a state-changing command; "
+                    "refusing uncontrolled replay")
+
+
+def telnet_command_is_read_only(command):
+    """Classify CLI input: only `show ...` diagnostics may be repeated."""
+    return bool(TELNET_DIAGNOSTIC_RE.match(command))
+
 
 def load_scenario(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -246,7 +263,9 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
     command sequence, one verified answer.  Guest bytes are matched, never
     stored or logged; a closed or refused session is retried until the
     deadline (a freshly booted guest accepts hostfwd TCP before its daemon
-    listens)."""
+    listens).  Reconnect replays the sequence only while no state-changing
+    command was transmitted on the lost session; otherwise it fails closed.
+    The verified-answer rule is never weakened by a reconnect."""
     port = step["port"]
     if port not in forwards:
         raise ValueError("telnet port %d is not in --lan-forwards" % port)
@@ -255,12 +274,32 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                 if "greeting" in step else None)
     expect = (re.compile(step["expect"].encode())
               if "expect" in step else None)
-    queue = [substitute_credentials(item, credentials) for item in send_items(step)]
+    items = send_items(step)
     until = deadline(float(step["timeout_sec"]))
     sock = None
     pending = b""
     greeted = greeting is None
     last_send = 0.0
+    last_rx = time.monotonic()
+    sent_stateful = False
+    queue = [substitute_credentials(item, credentials) for item in items]
+
+    def restart_session():
+        nonlocal sock, pending, greeted, last_send, last_rx, sent_stateful, queue
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        sock = None
+        pending = b""
+        greeted = greeting is None
+        last_send = 0.0
+        last_rx = time.monotonic()
+        sent_stateful = False
+        queue = [substitute_credentials(item, credentials) for item in items]
+        time.sleep(0.5)
+
     try:
         while time.monotonic() < until:
             ensure_running()
@@ -269,6 +308,7 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                     sock = socket.create_connection(("127.0.0.1", port),
                                                     timeout=3)
                     sock.settimeout(0.5)
+                    last_rx = time.monotonic()
                 # Send before recv: a quiet CLI session must not block the
                 # next item of the sequence (recv timeouts would otherwise
                 # deadlock a session that answers only after the last item).
@@ -276,37 +316,31 @@ def run_telnet_step(step, forwards, credentials, deadline, ensure_running):
                     # The ndm CLI submits on LF; CR alone only echoes.  Items
                     # of a sequence follow with a short settle delay on the
                     # same session.
-                    sock.sendall(queue.pop(0).encode() + b"\n")
+                    command = queue.pop(0)
+                    if not telnet_command_is_read_only(command):
+                        sent_stateful = True
+                    sock.sendall(command.encode() + b"\n")
                     last_send = time.monotonic()
                 if greeted and not queue and expect is None:
                     return  # greeting-only step: prompt reached
                 chunk = sock.recv(65536)
             except socket.timeout:
+                if sock is not None and time.monotonic() - last_rx >= TELNET_STALL_SECONDS:
+                    if sent_stateful:
+                        raise RuntimeError(TELNET_NO_REPLAY)
+                    restart_session()
                 continue
             except OSError:
-                if sock is not None:
-                    sock.close()
-                    sock = None
-                pending = b""
-                greeted = greeting is None
-                last_send = 0.0
-                queue = [substitute_credentials(item, credentials)
-                         for item in send_items(step)]
-                time.sleep(0.5)
+                if sent_stateful:
+                    raise RuntimeError(TELNET_NO_REPLAY)
+                restart_session()
                 continue
             if not chunk:
-                sock.close()
-                sock = None
-                pending = b""
-                greeted = greeting is None
-                last_send = 0.0
-                # A session that dropped before the verified answer: the
-                # commands are replayed on the fresh session (each telnet
-                # connection is an independent CLI).
-                queue = [substitute_credentials(item, credentials)
-                         for item in send_items(step)]
-                time.sleep(0.5)
+                if sent_stateful:
+                    raise RuntimeError(TELNET_NO_REPLAY)
+                restart_session()
                 continue
+            last_rx = time.monotonic()
             pending = (pending + cleaner.feed(chunk))[-1048576:]
             if not greeted:
                 match = greeting.search(pending)
@@ -331,6 +365,9 @@ def safe_step_failure_reason(action, error):
     """
     if isinstance(error, TimeoutError):
         return type(error).__name__ + ": " + str(error)
+    if action == "telnet" and isinstance(error, RuntimeError) \
+            and str(error) == TELNET_NO_REPLAY:
+        return "RuntimeError: telnet_no_safe_replay"
     if action == "ssh" and isinstance(error, RuntimeError):
         message = str(error)
         if message == "ssh answer marker not matched":
@@ -834,6 +871,14 @@ def run(args):
 
 
 def main():
+    repo_root = str(Path(__file__).resolve().parents[1])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from lab.dependency_preflight import ci_profile, run_ci_preflight
+    if ci_profile():
+        report = run_ci_preflight()
+        if report is not None and not report.get("ok"):
+            return 1
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scenario", required=True)
     ap.add_argument("--preset", required=True)

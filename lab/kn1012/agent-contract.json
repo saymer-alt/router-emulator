@@ -2,6 +2,14 @@
   "schema": "kn1012-agent-contract-v1",
   "status": "DOCUMENTED_LOCAL_ACCEPTANCE_NOT_CI",
   "as_of": "2026-12-15",
+  "related_main_docs": [
+    "docs/RE-KN1012-522.md",
+    "docs/RE-KN1012-522A.md",
+    "docs/RE-KN1012-522B.md",
+    "docs/evidence-kn1012-522a/acceptance.md",
+    "presets/keenetic-kn-1012.ini"
+  ],
+  "scope_note": "This contract records the 2026-12-15 local KeeneticOS 5.1.10 base lab. Later KeeneticOS 5.2.2 local work and its limitations are recorded in related_main_docs; this contract does not qualify 5.2.2, KAS E2E or physical devices.",
   "applicability": {
     "model": "Keenetic KN-1012",
     "tested_firmware": "5.1.10 (5.01.C.10.0-0)",

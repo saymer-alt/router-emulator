@@ -18,6 +18,8 @@ import tempfile
 import time
 import urllib.request
 
+from lab.content_store import ContentStore, StoreIntegrityError
+
 LOCK = Path(__file__).with_name("entware.lock.json")
 TRUSTED_ORIGIN = "https://bin.entware.net/aarch64-k3.10/"
 # KeeneticOS mipsel devices (KN-1913 Ported on MT7621) install Entware from
@@ -52,7 +54,14 @@ def fetch(url, digest, destination):
     destination = Path(destination)
     if not any(url.startswith(origin) for origin in trusted_origins()):
         raise ValueError("unexpected bootstrap origin")
+    store = ContentStore.from_env()
     if not destination.exists():
+        if store is not None:
+            try:
+                if store.restore(digest, destination):
+                    return destination
+            except StoreIntegrityError as error:
+                raise ValueError("dependency store integrity failure") from error
         # bin.entware.net intermittently answers 503 to runner IPs; three
         # bounded attempts for 502/503/504 only. Mid-wave feed rotation also
         # briefly answers 404 for files that verify live minutes before and
@@ -77,6 +86,11 @@ def fetch(url, digest, destination):
             raise ValueError(f"trusted origin fetch failed after bounded attempts: {url}")
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"download digest mismatch: {url}")
+        if store is not None:
+            try:
+                store.put_bytes(data, digest)
+            except StoreIntegrityError as error:
+                raise ValueError("dependency store integrity failure") from error
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
     if destination.is_symlink() or hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
@@ -216,6 +230,32 @@ def add_packages(mirror, cache, lock):
         index.write_bytes(gzip.compress(('\n\n'.join(blocks.values()) + '\n\n').encode(), mtime=0))
 
 
+def validate_offline_dependency_closure(packages):
+    """Fail before creating an image if the pinned offline feed lacks a dependency.
+
+    Both ARM64 and MIPSLE are intended as self-contained mirrors. This does
+    not replace opkg dependency resolution or prove that packages install.
+    """
+    import re
+
+    names = [entry["Package"] for entry in packages]
+    if len(names) != len(set(names)):
+        raise ValueError("offline mirror has duplicate package names")
+    available = set(names)
+    for entry in packages:
+        for raw in entry.get("Depends", "").split(","):
+            dep = raw.strip()
+            if not dep:
+                continue
+            # The pinned ARM64 lock presently uses plain package names.
+            # Fail closed if its dependency syntax changes; don't claim a
+            # false complete mirror for versioned/alternative dependencies.
+            if not re.fullmatch(r"[A-Za-z0-9_.+@-]+", dep):
+                raise ValueError(f"unsupported offline dependency: {entry['Package']} -> {dep}")
+            if dep not in available:
+                raise ValueError(f"incomplete offline mirror: {entry['Package']} missing {dep}")
+
+
 def validate_mipsel_lock(lock):
     """Fail closed on incomplete MIPSel local feed before any downloads.
 
@@ -278,6 +318,8 @@ def build(image, mirror, cache, credentials, arch="aarch64", lock_path=None):
                       else LOCK.read_text(encoding="utf8"))
     if arch == "mipsel":
         validate_mipsel_lock(lock)
+    else:
+        validate_offline_dependency_closure(lock["packages"])
     cache.mkdir(parents=True, exist_ok=True)
     source = fetch(lock["installer"]["url"], lock["installer"]["sha256"], cache / "installer.tar.gz")
     mirror.mkdir(parents=True, mode=0o700)
