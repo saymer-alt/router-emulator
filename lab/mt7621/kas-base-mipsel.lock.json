@@ -1,0 +1,136 @@
+{
+  "schema": "mt7621-kas-base-mipsel-v1",
+  "for_kas_ref": "2fcd16089374604e10c201c6cd5a805fba3b100d",
+  "origin": "https://bin.entware.net/mipselsf-k3.4/",
+  "required_base": [
+    "ca-bundle",
+    "curl",
+    "jq",
+    "iptables",
+    "nano",
+    "cron"
+  ],
+  "packages": [
+    {
+      "Package": "ca-bundle",
+      "Version": "20260816-2",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "all",
+      "Filename": "ca-bundle_20260816-2_all.ipk",
+      "Size": "107102",
+      "SHA256sum": "2b59fb803ede1b9bf4638d5522f469cb6e5a82da564331cf818bd69b7544372a",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/ca-bundle_20260816-2_all.ipk"
+    },
+    {
+      "Package": "cron",
+      "Version": "4.1-7",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "mipsel-3.4",
+      "Filename": "cron_4.1-7_mipsel-3.4.ipk",
+      "Size": "35189",
+      "SHA256sum": "956783daf549c80313d2533016ce76ab41c59f581be4a2e76f8291572c876f9b",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/cron_4.1-7_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "curl",
+      "Version": "8.23.0-1",
+      "Depends": "libc, libssp, librt, libpthread, libcurl",
+      "Architecture": "mipsel-3.4",
+      "Filename": "curl_8.23.0-1_mipsel-3.4.ipk",
+      "Size": "89297",
+      "SHA256sum": "c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/curl_8.23.0-1_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "iptables",
+      "Version": "1.4.21-5",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "mipsel-3.4",
+      "Filename": "iptables_1.4.21-5_mipsel-3.4.ipk",
+      "Size": "163774",
+      "SHA256sum": "379458f5adc3a188ff24d96fc838878db58775bbec0533176d722b4060166c3f",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/iptables_1.4.21-5_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "jq",
+      "Version": "1.8.2-1",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "mipsel-3.4",
+      "Filename": "jq_1.8.2-1_mipsel-3.4.ipk",
+      "Size": "196732",
+      "SHA256sum": "ddc64a738e64776beb1886a23db527c40862c92a1354ec017726593f942dbdb8",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/jq_1.8.2-1_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "libatomic",
+      "Version": "8.4.0-12",
+      "Depends": "libgcc",
+      "Architecture": "mipsel-3.4",
+      "Filename": "libatomic_8.4.0-12_mipsel-3.4.ipk",
+      "Size": "7131",
+      "SHA256sum": "acaf79117b6195761f01b7188ed69bd3253580060b0bd5e4062a476290a26a5b",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/libatomic_8.4.0-12_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "libcurl",
+      "Version": "8.23.0-1",
+      "Depends": "libc, libssp, librt, libpthread, libopenssl, zlib, libnghttp2, ca-bundle",
+      "Architecture": "mipsel-3.4",
+      "Filename": "libcurl_8.23.0-1_mipsel-3.4.ipk",
+      "Size": "333200",
+      "SHA256sum": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/libcurl_8.23.0-1_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "libnghttp2",
+      "Version": "1.70.0-1",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "mipsel-3.4",
+      "Filename": "libnghttp2_1.70.0-1_mipsel-3.4.ipk",
+      "Size": "72069",
+      "SHA256sum": "cd0a37d8a31b79b5382448b3b00c25e9ca45e01c61cf911f5aee3c353e9da4f0",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/libnghttp2_1.70.0-1_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "libopenssl",
+      "Version": "3.5.9-3",
+      "Depends": "libc, libssp, librt, libpthread, zlib, libatomic",
+      "Architecture": "mipsel-3.4",
+      "Filename": "libopenssl_3.5.9-3_mipsel-3.4.ipk",
+      "Size": "1996980",
+      "SHA256sum": "f9fa18a15c0e8683c92ec00831fdc25ae0b71fca2652597c83492ea950502061",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/libopenssl_3.5.9-3_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "nano",
+      "Version": "9.3-3a",
+      "Depends": "libc, libssp, librt, libpthread, libncursesw",
+      "Architecture": "mipsel-3.4",
+      "Filename": "nano_9.3-3a_mipsel-3.4.ipk",
+      "Size": "151112",
+      "SHA256sum": "710faf637f2bae365f24838116fbd91e18d7cfa099a0bcdfc15d97a90b33ba45",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/nano_9.3-3a_mipsel-3.4.ipk"
+    },
+    {
+      "Package": "zlib",
+      "Version": "2.3.3-2",
+      "Depends": "libc, libssp, librt, libpthread",
+      "Architecture": "mipsel-3.4",
+      "Filename": "zlib_2.3.3-2_mipsel-3.4.ipk",
+      "Size": "72252",
+      "SHA256sum": "e0a35204c1bea9e8ee024fce28eb318735ca0f7dbd4d4f81488cce02fcc3f6f3",
+      "feed": "entware",
+      "url": "https://bin.entware.net/mipselsf-k3.4/zlib_2.3.3-2_mipsel-3.4.ipk"
+    }
+  ]
+}

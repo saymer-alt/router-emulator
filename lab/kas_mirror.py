@@ -17,6 +17,8 @@ import urllib.parse
 import time
 import urllib.request
 
+from lab.content_store import ContentStore, StoreIntegrityError
+
 DOMAINS = ('raw.githubusercontent.com', 'api.github.com', 'github.com', 'bin.magitrickle.dev')
 APPROVED_ASSET_HOSTS = ('github.com', 'bin.magitrickle.dev')
 
@@ -40,8 +42,10 @@ def load_sources(repository, revision):
     return sources
 
 
-def assets(cache):
-    lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text())
+def assets(cache, lock_path=None):
+    lock_path = Path(lock_path) if lock_path else Path(__file__).with_name('kas-assets.lock.json')
+    lock = json.loads(lock_path.read_text())
+    store = ContentStore.from_env()
     routes = {}
     for record in lock['assets']:
         if 'fixture' in record:
@@ -53,6 +57,11 @@ def assets(cache):
             path = Path(cache) / record['filename']
             if path.is_symlink():
                 raise ValueError('dependency cache symlink rejected')
+            if not path.exists() and store is not None:
+                try:
+                    store.restore(record['sha256'], path)
+                except StoreIntegrityError as error:
+                    raise ValueError('dependency store integrity failure') from error
             if not path.exists():
                 # Pinned origins intermittently answer 503 to runner IPs;
                 # three bounded attempts before giving up (the digest check
@@ -74,6 +83,11 @@ def assets(cache):
             data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != record['sha256']:
             raise ValueError('pinned KAS dependency digest mismatch')
+        if 'fixture' not in record and store is not None:
+            try:
+                store.put_bytes(data, record['sha256'])
+            except StoreIntegrityError as error:
+                raise ValueError('dependency store integrity failure') from error
         url = urllib.parse.urlsplit(record['url'])
         routes[(url.scheme, url.hostname, url.path)] = data
     return routes

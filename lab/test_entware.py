@@ -1,4 +1,5 @@
 import io
+import json
 import pathlib
 import tarfile
 import tempfile
@@ -129,6 +130,126 @@ class EntwareTests(unittest.TestCase):
         self.assertIn('download digest mismatch', str(raised.exception))
         self.assertIn('/payload.bin', str(raised.exception))
 
+    def test_45_wedge_is_bisectable_and_the_tz_probe_is_bounded(self):
+        """MT7621 clean run (2026-11-15, pristine NAND + fresh USB + complete
+        25-package mirror): every doinstall statement produced output through
+        the [4/5] echo and then nothing for 600 s, while Deadwood kept its
+        steady ~15 s reload cycle.  The first statement after that echo is the
+        unbounded TZ RCI GET, so the lab patch bounds it (busybox -T) and
+        brackets the [4/5] tail with /dev/console markers — the same write
+        path the [5/5] marker already proved lands on the UART even when the
+        doinstaller stdout bridge stalls.  One follow-up run then bisects the
+        wedge: lab-tz-begin/end, lab-dropbear-begin, lab-post-begin."""
+        with tempfile.TemporaryDirectory() as td:
+            source, target = pathlib.Path(td) / 'source.tar.gz', pathlib.Path(td) / 'target.tar.gz'
+            install = (b'#!/bin/sh\n'
+                       b'timezone="$(echo $(wget -qO - localhost:79/rci/show/clock/date/tz '
+                       b"| grep locality | cut -d':' -f2 | sed 's#\\(\"\\|,\\)##g'))\"\n"
+                       b'\n'
+                       b'if [ -n "$timezone" ]; then\n'
+                       b'  ln -sf /opt/share/zoneinfo/"$timezone" /opt/etc/localtime\n'
+                       b'fi\n'
+                       b'/opt/etc/init.d/S51dropbear start\n'
+                       b"wget -qO - --post-data='[{\"opkg\":{\"initrc\":{\"path\":\"/opt/etc/init.d/rc.unslung\"}}}]' localhost:79/rci/ >/dev/null 2>&1\n"
+                       b'\n'
+                       b'if grep -q "222" /opt/etc/config/dropbear.conf; then\n'
+                       b"\techo 'Log on to start an SSH session using login - root, password - keenetic, port - 222.'\n"
+                       b'  else\n'
+                       b"\techo 'Log on to start an SSH session using login - root, password - keenetic.'\n"
+                       b'fi\n'
+                       b'\n'
+                       b"echo '[5/5] \"Entware\" installed!'\n"
+                       b'\n'
+                       b'rm /opt/etc/init.d/doinstall\n'
+                       b'\n'
+                       b'rm "$0"\n')
+            with tarfile.open(source, 'w:gz') as archive:
+                item = tarfile.TarInfo('bin/install')
+                item.size = len(install)
+                archive.addfile(item, io.BytesIO(install))
+            with patch.object(entware.subprocess, 'run', return_value=SimpleNamespace(stdout=b'$6$synthetic-hash\n')):
+                entware.bootstrap_archive(source, target, 'PrivateSyntheticToken0123456789')
+                mipsel_target = pathlib.Path(td) / 'target-mipsel.tar.gz'
+                entware.bootstrap_archive(source, mipsel_target, 'PrivateSyntheticToken0123456789',
+                                          arch='mipsel')
+            with tarfile.open(mipsel_target) as archive:
+                mipsel_script = archive.extractfile('bin/install').read()
+            self.assertIn(b'timezone=""', mipsel_script)
+            self.assertIn(b"echo 'lab-tz-skipped' > /dev/console", mipsel_script)
+            self.assertNotIn(b'rci/show/clock/date/tz', mipsel_script)
+            self.assertNotIn(b'wget -qT 3', mipsel_script)
+            self.assertLess(mipsel_script.index(b'lab-tz-begin'),
+                            mipsel_script.index(b'lab-tz-skipped'))
+            self.assertLess(mipsel_script.index(b'lab-tz-skipped'),
+                            mipsel_script.index(b'lab-tz-end'))
+            self.assertLess(mipsel_script.index(b'lab-tz-end'),
+                            mipsel_script.index(b'lab-dropbear-begin'))
+            self.assertIn(b'wget -qO - --post-data=', mipsel_script)
+            with tarfile.open(target) as archive:
+                script = archive.extractfile('bin/install').read()
+            post = script.index(b'wget -qO - --post-data=')
+            self.assertIn(b'wget -qT 3 -O - localhost:79/rci/show/clock/date/tz', script)
+            self.assertNotIn(b'wget -qO - localhost:79/rci/show/clock/date/tz', script)
+            tz_begin = script.index(b"echo 'lab-tz-begin' > /dev/console")
+            tz_end = script.index(b"echo 'lab-tz-end' > /dev/console")
+            dropbear_begin = script.index(b"echo 'lab-dropbear-begin' > /dev/console")
+            post_begin = script.index(b"echo 'lab-post-begin' > /dev/console")
+            self.assertLess(tz_begin, script.index(b'timezone='))
+            self.assertLess(script.index(b'timezone='), tz_end)
+            self.assertLess(tz_end, dropbear_begin)
+            self.assertLess(dropbear_begin, script.index(b'S51dropbear start'))
+            self.assertLess(script.index(b'S51dropbear start'), post_begin)
+            self.assertLess(post_begin, post)
+
+    def test_mipsel_missing_timezone_probe_is_refused(self):
+        """Do not silently accept a rotated MIPSel installer without the known TZ GET."""
+        with tempfile.TemporaryDirectory() as td:
+            source = pathlib.Path(td) / 'source.tar.gz'
+            target = pathlib.Path(td) / 'target.tar.gz'
+            install = (b'#!/bin/sh\n'
+                       b'/opt/etc/init.d/S51dropbear start\n'
+                       b"wget -qO - --post-data='[]' localhost:79/rci/ >/dev/null 2>&1\n"
+                       b'if grep -q "222"; then\necho port\nfi\n'
+                       b"echo '[5/5] \"Entware\" installed!'\n"
+                       b'rm /opt/etc/init.d/doinstall\n'
+                       b'rm "$0"\n')
+            with tarfile.open(source, 'w:gz') as archive:
+                item = tarfile.TarInfo('bin/install')
+                item.size = len(install)
+                archive.addfile(item, io.BytesIO(install))
+            with patch.object(entware.subprocess, 'run',
+                              return_value=SimpleNamespace(stdout=b'$6$synthetic-hash\n')):
+                with self.assertRaisesRegex(ValueError, 'timezone probe'):
+                    entware.bootstrap_archive(
+                        source, target, 'PrivateSyntheticToken0123456789', arch='mipsel')
+
+    def test_timezone_probe_drift_is_refused(self):
+        """A silently mis-patched TZ probe would hide the wedge again; the
+        patch must refuse a drifted upstream line instead of no-oping."""
+        with tempfile.TemporaryDirectory() as td:
+            source, target = pathlib.Path(td) / 'source.tar.gz', pathlib.Path(td) / 'target.tar.gz'
+            drifted = (b'timezone="$(echo $(wget -qO - localhost:79/rci/show/clock/date/tz '
+                       b'| grep locality | cut -d, -f2))"\n'
+                       b'/opt/etc/init.d/S51dropbear start\n'
+                       b"wget -qO - --post-data='[]' localhost:79/rci/ >/dev/null 2>&1\n"
+                       b'\n'
+                       b'if grep -q "222" /opt/etc/config/dropbear.conf; then\n'
+                       b"\techo 'hint'\n"
+                       b'fi\n'
+                       b'\n'
+                       b"echo '[5/5] \"Entware\" installed!'\n"
+                       b'\n'
+                       b'rm /opt/etc/init.d/doinstall\n'
+                       b'\n'
+                       b'rm "$0"\n')
+            with tarfile.open(source, 'w:gz') as archive:
+                item = tarfile.TarInfo('bin/install')
+                item.size = len(drifted)
+                archive.addfile(item, io.BytesIO(drifted))
+            with patch.object(entware.subprocess, 'run', return_value=SimpleNamespace(stdout=b'$6$h\n')):
+                with self.assertRaisesRegex(ValueError, 'timezone probe'):
+                    entware.bootstrap_archive(source, target, 'PrivateSyntheticToken0123456789')
+
     def test_completion_markers_precede_the_saving_rci_post(self):
         """The 2026-11-09 installer's final RCI POST carries
         system.configuration.save=true; ndm's doinstaller console bridge stops
@@ -173,3 +294,44 @@ class EntwareTests(unittest.TestCase):
             # The relay bridge swallows stdout in the tail section, so the
             # gate marker must also land on the console device itself.
             self.assertIn(b"echo '[5/5] \"Entware\" installed!' > /dev/console", script)
+
+
+class MipselLockTests(unittest.TestCase):
+    """MIPSel is a complete offline feed, rather than a handful of IPKs."""
+
+    def load_lock(self):
+        return json.loads(pathlib.Path(__file__).with_name(
+            "entware-mipselsf.lock.json").read_text(encoding="utf8"))
+
+    def test_pinned_feed_is_closed_and_has_verified_four_packages(self):
+        lock = self.load_lock()
+        self.assertEqual(entware.validate_mipsel_lock(lock), 25)
+        packages = {p["Package"]: p for p in lock["packages"]}
+        for name in ("libstdcpp", "libncurses", "libncursesw", "terminfo"):
+            self.assertIn(name, packages)
+        self.assertEqual(packages["libstdcpp"]["Version"], "8.4.0-12")
+        for name in ("libncurses", "libncursesw", "terminfo"):
+            self.assertEqual(packages[name]["Version"], "6.6.20260801-4a")
+
+    def test_missing_transitive_dependency_fails_before_fetch(self):
+        lock = self.load_lock()
+        lock["packages"] = [p for p in lock["packages"]
+                            if p["Package"] != "libstdcpp"]
+        with self.assertRaisesRegex(ValueError, "opt-ndmsv2 -> libstdcpp"):
+            entware.validate_mipsel_lock(lock)
+
+    def test_duplicate_package_is_refused(self):
+        lock = self.load_lock()
+        lock["packages"].append(dict(lock["packages"][0]))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            entware.validate_mipsel_lock(lock)
+
+    def test_foreign_arch_and_unpinned_feed_are_refused(self):
+        lock = self.load_lock()
+        lock["packages"][0]["Architecture"] = "aarch64-3.10"
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            entware.validate_mipsel_lock(lock)
+        lock = self.load_lock()
+        lock["packages"][0]["url"] = "http://example.invalid/unsafe.ipk"
+        with self.assertRaisesRegex(ValueError, "URL"):
+            entware.validate_mipsel_lock(lock)

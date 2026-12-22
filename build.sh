@@ -45,6 +45,49 @@ for p in slirp; do
         echo "note: no system lib$p, QEMU's subproject will be downloaded" >&2
 done
 
+# QEMU configure and its Meson need Python >= 3.9 (Issue #120).  Use the
+# PYTHON environment variable to override the search.
+py_ok() {
+    "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' \
+        >/dev/null 2>&1
+}
+if [ -n "${PYTHON:-}" ]; then
+    py_ok "$PYTHON" || { echo "PYTHON=$PYTHON is not Python >= 3.9" >&2; exit 1; }
+else
+    for p in python3 python3.13 python3.12 python3.11 python3.10 python3.9 \
+             /usr/libexec/python3.11 /usr/libexec/python3.12 \
+             /usr/libexec/python3.10 /usr/libexec/python3.9; do
+        command -v "$p" >/dev/null 2>&1 && py_ok "$p" && { PYTHON=$p; break; }
+    done
+    [ -n "${PYTHON:-}" ] ||
+        { echo "Python >= 3.9 not found; set PYTHON=/path/to/python3.9+" >&2; exit 1; }
+fi
+
+# QEMU's dhcp=off user-net option needs libslirp >= 4.7 at runtime: refuse
+# an older system library instead of building a binary that fails later.
+# PKG_CONFIG_PATH selects another prefix; its libdir is added to rpath.
+ldflags_extra=()
+if pkg-config --exists slirp; then
+    if pkg-config --atleast-version=4.7 slirp; then
+        slirp_libdir=$(pkg-config --variable=libdir slirp)
+        case "$slirp_libdir" in
+            ""|/usr/lib*|/lib*) ;;
+            *) ldflags_extra+=("-Wl,-rpath,$slirp_libdir") ;;
+        esac
+    else
+        echo "libslirp $(pkg-config --modversion slirp) is too old for QEMU (needs >= 4.7)." >&2
+        echo "Set PKG_CONFIG_PATH to a libslirp >= 4.7 prefix (Issue #120)." >&2
+        exit 1
+    fi
+fi
+# glibc < 2.34 keeps dlopen in libdl; link it when the compiler accepts it.
+dl_probe=$(mktemp)
+if printf 'int main(void){return 0;}\n' | cc -x c - -ldl -o "$dl_probe" \
+        >/dev/null 2>&1; then
+    ldflags_extra+=("-ldl")
+fi
+rm -f "$dl_probe"
+
 if [ ! -d src/qemu/.git ]; then
     mkdir -p src
     git clone --depth 1 --branch v10.1.0 https://gitlab.com/qemu-project/qemu.git src/qemu
@@ -71,7 +114,10 @@ if [ "$have" -lt ${#patches[@]} ]; then
 fi
 # --enable-fdt=enabled: system libfdt if found, else the bundled dtc
 CONF=(--enable-slirp --enable-fdt=enabled --disable-docs --disable-werror
-      $CONFIGURE_ARGS)
+      --python="$PYTHON" $CONFIGURE_ARGS)
+for flag in "${ldflags_extra[@]}"; do
+    CONF+=(--extra-ldflags="$flag")
+done
 if [ -n "$PGO_NAND" ]; then
     cc -v 2>&1 | grep -q '^gcc version' || { echo "PGO_NAND: PGO needs GCC as cc" >&2; exit 1; }
     NAND=$PGO_NAND

@@ -16,7 +16,7 @@
       "Filename": "socat_1.8.1.1-1_aarch64-3.10.ipk",
       "Size": "165255",
       "SHA256sum": "dda44b3a693bba90b925fe176a51484cfd2d8ae0f64cbdb9e8e064b5f20dccba",
-      "Description": "SoCat (for SOcket CAT) establishes two bidirectional byte streams and\n transfers data between them.\n Data channels may be files, pipes, devices (terminal or modem, etc.), or\n sockets (Unix, IPv4, IPv6, raw, UDP, TCP, SSL). It provides forking,\n logging and tracing, different modes for interprocess communication and\n many more options.",
+      "Description": "SoCat (for SOcket CAT) establishes two bidirectional byte streams and",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/socat_1.8.1.1-1_aarch64-3.10.ipk"
     },
@@ -34,7 +34,7 @@
       "Filename": "libopenssl_3.5.9-3_aarch64-3.10.ipk",
       "Size": "2482869",
       "SHA256sum": "5727d2bba99add89c5e26e1483ce6d7cd42eb5066df12ef044b1e590ee273d0b",
-      "Description": "The OpenSSL Project is a collaborative effort to develop a robust,\n commercial-grade, full-featured, and Open Source toolkit implementing the\n Transport Layer Security (TLS) protocol as well as a full-strength\n general-purpose cryptography library.\n This package contains the OpenSSL shared libraries, needed by other programs.",
+      "Description": "The OpenSSL Project is a collaborative effort to develop a robust,",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libopenssl_3.5.9-3_aarch64-3.10.ipk"
     },
@@ -52,7 +52,7 @@
       "Filename": "zlib_2.3.3-2_aarch64-3.10.ipk",
       "Size": "75094",
       "SHA256sum": "ad404aaa66e10120982dd8addb164faa19e98e87fa9c39f2be3c69dd306d9ef5",
-      "Description": "zlib is a lossless data-compression library.\n This package builds zlib-ng with the zlib-compatible API and ABI.\n This package includes the shared library.",
+      "Description": "zlib is a lossless data-compression library.",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/zlib_2.3.3-2_aarch64-3.10.ipk"
     },
@@ -69,7 +69,7 @@
       "Filename": "libpthread_2.27-12_aarch64-3.10.ipk",
       "Size": "44827",
       "SHA256sum": "89784fb69ff1c1611fa8ad390981a7f927fe9ddfaf211bf594bf51ff6a9126ca",
-      "Description": "POSIX thread library",
+      "Description": " POSIX thread library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libpthread_2.27-12_aarch64-3.10.ipk"
     },
@@ -85,7 +85,7 @@
       "Filename": "libgcc_8.4.0-12_aarch64-3.10.ipk",
       "Size": "36756",
       "SHA256sum": "8cfa38d0a541419413dbf4b24983eeb572e3c61d3a4424939ee27fab89ebe990",
-      "Description": "GCC support library",
+      "Description": " GCC support library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libgcc_8.4.0-12_aarch64-3.10.ipk"
     },
@@ -102,7 +102,7 @@
       "Filename": "librt_2.27-12_aarch64-3.10.ipk",
       "Size": "13453",
       "SHA256sum": "d4af813162469ce5d1a0027dd56ff6ef103963125e0c97d40e762d2d4b4f8424",
-      "Description": "POSIX.1b RealTime extension library",
+      "Description": " POSIX.1b RealTime extension library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/librt_2.27-12_aarch64-3.10.ipk"
     },
@@ -118,7 +118,7 @@
       "Filename": "libssp_8.4.0-12_aarch64-3.10.ipk",
       "Size": "4248",
       "SHA256sum": "896d0d1de8a5813c7b624b02f3de69e05c811c02fa3e702d4be4b44f3b7d04f4",
-      "Description": "GCC support library",
+      "Description": " GCC support library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libssp_8.4.0-12_aarch64-3.10.ipk"
     },
@@ -135,7 +135,7 @@
       "Filename": "libc_2.27-12_aarch64-3.10.ipk",
       "Size": "1367275",
       "SHA256sum": "2e0890ada42c28676135198b325b215e169c2549e646a20d3cbb55bcf9be5a61",
-      "Description": "C library",
+      "Description": " C library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libc_2.27-12_aarch64-3.10.ipk"
     },
@@ -152,7 +152,7 @@
       "Filename": "cron_4.1-7_aarch64-3.10.ipk",
       "Size": "37348",
       "SHA256sum": "d73ffd02ace65f6dcc4d245775e507a4ce605f1234aa19f6bd7eb5386ecca608",
-      "Description": "Standart Vixie cron, with cron.d addition.",
+      "Description": " Standart Vixie cron, with cron.d addition.",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/cron_4.1-7_aarch64-3.10.ipk"
     },
@@ -170,7 +170,7 @@
       "Filename": "nano_9.3-3a_aarch64-3.10.ipk",
       "Size": "164518",
       "SHA256sum": "172f6a181924d222cf25e5c5d1cbc912de977dff41850e1b3a96a24f76f702f6",
-      "Description": "nano - Default features, larger than nano-tiny.\n (multibuffer, help, nanorc, syntax highlighting (uci, ucode, shell))\n Nano set as the default EDITOR in the shell profile.\n \n Nano is a small and simple text editor for use on the terminal.\n (linewise scrolling, no automatic line breaking).\n Nano is an official GNU package.",
+      "Description": "nano - Default features, larger than nano-tiny.",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/nano_9.3-3a_aarch64-3.10.ipk"
     },
@@ -224,7 +224,7 @@
       "Filename": "libmagic_5.45-1_aarch64-3.10.ipk",
       "Size": "302334",
       "SHA256sum": "5ba58d51b6fa638fe395bb4495f394605ef7a557b4f83c541c61ce961f58c495",
-      "Description": "File type determination library",
+      "Description": " File type determination library",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libmagic_5.45-1_aarch64-3.10.ipk"
     },
@@ -242,7 +242,7 @@
       "Filename": "libbz2_1.0.8-2_aarch64-3.10.ipk",
       "Size": "33585",
       "SHA256sum": "6fc421ec062914c1fa093f6360379512a02af1b793d7a1672cb029bd2cc717d9",
-      "Description": "bzip2 is a freely available, patent free, high-quality\n data compressor. This packages provides libbz2 library.",
+      "Description": " bzip2 is a freely available, patent free, high-quality",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libbz2_1.0.8-2_aarch64-3.10.ipk"
     },
@@ -279,7 +279,7 @@
       "Filename": "ip-full_4.4.0-11_aarch64-3.10.ipk",
       "Size": "159057",
       "SHA256sum": "43df65fe7e9fd1595adc77b8e9cbeda409e4066205a9e317eb00dd81991a4a95",
-      "Description": "Routing control utility (Full)",
+      "Description": " Routing control utility (Full)",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/ip-full_4.4.0-11_aarch64-3.10.ipk"
     },
@@ -295,7 +295,7 @@
       "Filename": "libnl-tiny_2025.12.02~40493a65-1_aarch64-3.10.ipk",
       "Size": "18974",
       "SHA256sum": "f50241ad0f1a041df8a603e6aa652cfc1dde02ec4774683d97b1171240ea4fd3",
-      "Description": "This package contains a stripped down version of libnl",
+      "Description": " This package contains a stripped down version of libnl",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/libnl-tiny_2025.12.02~40493a65-1_aarch64-3.10.ipk"
     },
@@ -314,7 +314,7 @@
       "Filename": "iptables_1.4.21-6_aarch64-3.10_kn.ipk",
       "Size": "203173",
       "SHA256sum": "ab565e4ee9c77069d02f7d0e9fa1c72f07716fb493e4cf57e9eb3513babb26c1",
-      "Description": "IP firewall administration tool.\n \n Matches:\n - icmp\n - tcp\n - udp\n - comment\n - conntrack\n - limit\n - mac\n - mark\n - multiport\n - set\n - state\n - time\n \n Targets:\n - ACCEPT\n - CT\n - DNAT\n - DROP\n - REJECT\n - LOG\n - MARK\n - MASQUERADE\n - REDIRECT\n - SET\n - SNAT\n - TCPMSS\n \n Tables:\n - filter\n - mangle\n - nat\n - raw\n ",
+      "Description": " IP firewall administration tool.",
       "feed": "keenetic",
       "url": "https://bin.entware.net/aarch64-k3.10/keenetic/iptables_1.4.21-6_aarch64-3.10_kn.ipk"
     },
@@ -332,7 +332,7 @@
       "Filename": "jq_1.8.2-1_aarch64-3.10.ipk",
       "Size": "169618",
       "SHA256sum": "949ba70cb0d87ec2217a961b7b5336d47b070ac7d41717ff5b70001037f8a59f",
-      "Description": "Lightweight and flexible command-line JSON processor.\n This package was compiled without ONIGURUMA regex library.\n match/test/sub and related functions are not available.",
+      "Description": "Lightweight and flexible command-line JSON processor.",
       "feed": "entware",
       "url": "https://bin.entware.net/aarch64-k3.10/jq_1.8.2-1_aarch64-3.10.ipk"
     },

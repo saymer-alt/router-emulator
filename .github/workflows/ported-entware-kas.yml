@@ -49,14 +49,16 @@ on:
   pull_request:
     paths:
       - 'lab/**'
-      - 'qemu-patches/0064-hw-arm-filogic-preserve-Keenetic-4.9-FE-receive-IRQ.patch'
+      # Documentation-only lab edits must not run Ported/KAS guest acceptance.
+      - '!lab/**/*.md'
+      - 'qemu-patches/0065-hw-arm-filogic-preserve-Keenetic-4.9-FE-receive-IRQ.patch'
       - '.github/workflows/ported-entware-kas.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ported-lab-${{ github.ref }}-${{ inputs.stage || 'kas' }}
+  group: ported-lab-${{ github.workflow }}-${{ github.ref }}-${{ inputs.stage || 'kas' }}
   cancel-in-progress: true
 
 jobs:

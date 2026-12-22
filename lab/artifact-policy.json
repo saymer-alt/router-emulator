@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "description": "Default-deny redistribution policy for the private GitHub Releases artifact store. Real binary objects may only be listed after owner approval of the retention policy and object-level license evidence.",
+  "repository": "saymer-alt/router-emulator-lab-assets",
+  "default_decision": "deny",
+  "require_immutable_releases": true,
+  "allowed_categories": [
+    "oss_binary",
+    "oss_package",
+    "oss_index",
+    "oss_script",
+    "test_fixture"
+  ],
+  "denied_categories": [
+    "vendor_firmware",
+    "closed_component",
+    "unknown_license",
+    "proprietary"
+  ],
+  "required_redistribution": "allowed",
+  "denied_license_values": [
+    "proprietary",
+    "unknown",
+    "noassertion",
+    "none"
+  ],
+  "required_object_fields": [
+    "sha256",
+    "size",
+    "asset_name",
+    "category",
+    "license",
+    "redistribution",
+    "source_url",
+    "evidence_url"
+  ],
+  "retention": {
+    "github_releases": "append-only batches; immutable releases enabled before first publication; never replace assets",
+    "manifests": "only JSON manifests are committed to router-emulator Git history; no binaries in Git",
+    "local_cache": "ephemeral CI store or git-ignored .lab-deps/",
+    "mostech_backup": "manifest-scoped write-once CAS copy with full SHA-256 verification on every restore"
+  }
+}

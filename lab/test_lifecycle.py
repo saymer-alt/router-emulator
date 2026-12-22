@@ -8,7 +8,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from lab.kas_lifecycle import (ContractFailure, block, changed_reason,
-                              netfilter_settled, plain, wait_netfilter_settled)
+                              netfilter_settled, plain, wait_netfilter_settled,
+                              wait_services)
 
 
 class LifecycleDataTests(unittest.TestCase):
@@ -66,10 +67,50 @@ class LifecycleDataTests(unittest.TestCase):
         evidence.set.assert_called_with('KAS_INSTALL', 'FAIL', 'native_installer_failed')
         guest.command.assert_not_called()
 
+    def test_doctor_warning_categories_are_fixed(self):
+        from lab.kas_lifecycle import doctor_warning_categories
+        output = ('[WARN] Project proxy PRIVATE: IPv4 runtime=disabled\n'
+                  '[WARN] magitrickled is running but no effective MT_ PRIVATE\n'
+                  '[WARN] PRIVATE_UNKNOWN\n'
+                  '[WARN] PRIVATE_UNKNOWN2\n')
+        self.assertEqual(doctor_warning_categories(output),
+                         'MT_RULES_ABSENT:1,PROXY_IPV4_DISABLED:1,UNCLASSIFIED:2')
+
     def test_contract_failures_carry_only_public_labels(self):
         with self.assertRaises(ValueError):
             ContractFailure('private UART detail')
         self.assertEqual(ContractFailure('foreign_proxy_changed').reason, 'foreign_proxy_changed')
+
+    def test_wait_services_settles_transient_duplicate_before_accepting_one(self):
+        from lab import kas_lifecycle as lifecycle
+
+        class Guest:
+            def __init__(self, responses):
+                self.responses = list(responses)
+
+            def execute(self, text, timeout=30):
+                return self.responses.pop(0)
+
+        guest = Guest([(0, "101 102\n103", ""), (0, "101\n103", "")])
+        with mock.patch.object(lifecycle.time, "sleep"):
+            wait_services(guest, timeout=10, duplicate_grace=5)
+        self.assertEqual(guest.responses, [])
+
+    def test_wait_services_persistent_duplicate_still_fails_closed(self):
+        from lab import kas_lifecycle as lifecycle
+
+        clock = [0.0]
+
+        class Guest:
+            def execute(self, text, timeout=30):
+                clock[0] += 10
+                return 0, "101 102\n103", ""
+
+        with mock.patch.object(lifecycle.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(lifecycle.time, "sleep"):
+            with self.assertRaises(ContractFailure) as raised:
+                wait_services(Guest(), timeout=100, duplicate_grace=15)
+        self.assertEqual(raised.exception.reason, "native_services_duplicate")
 
     def test_changed_reason_localizes_the_changed_resource(self):
         state = {'files': {'/opt/etc/crontab': 'a', '/opt/etc/mihomo/config.yaml': 'a'},
@@ -270,6 +311,85 @@ class LifecycleDataTests(unittest.TestCase):
         self.assertEqual(raised.exception.reason, 'native_rules_not_ready')
 
 
+    def test_iptables_probes_share_a_single_outer_deadline(self):
+        """A second probe must receive only the budget left after the first."""
+        import lab.kas_lifecycle as lifecycle
+
+        clock = [100.0]
+        rules = ('-P _CUST_BYPASS_WA_ ACCEPT\n'
+                 '-A _CUST_BYPASS_WA_ -j MARK --set-xmark 0x2000/0xffffffff\n'
+                 '-A _CUST_BYPASS_WA_ -j CONNMARK --save-mark\n'
+                 '-A _CUST_BYPASS_WA_ -j RETURN\n')
+
+        class Guest:
+            def __init__(self):
+                self.timeouts = []
+
+            def execute(self, command, timeout=30):
+                self.timeouts.append(timeout)
+                if command.endswith('_CUST_BYPASS_WA_'):
+                    clock[0] += 7.25
+                    return 0, rules, ''
+                return (0, '-P PREROUTING ACCEPT\n'
+                        '-A PREROUTING -m mark --mark 0x0 -j _CUST_BYPASS_WA_\n', '')
+
+        guest = Guest()
+        with mock.patch.object(lifecycle.time, 'monotonic', side_effect=lambda: clock[0]):
+            observed_rules, observed_links = lifecycle.wait_netfilter_settled(guest, budget=10)
+        self.assertTrue(netfilter_settled(observed_rules, observed_links))
+        self.assertEqual(len(guest.timeouts), 2)
+        self.assertAlmostEqual(guest.timeouts[0], 10.0)
+        self.assertAlmostEqual(guest.timeouts[1], 2.75)
+
+    def test_expired_deadline_prevents_second_ssh_probe_and_fails_closed(self):
+        """Never claim settled rules from a partial chain-only read."""
+        import lab.kas_lifecycle as lifecycle
+
+        clock = [5.0]
+        class Guest:
+            def __init__(self):
+                self.calls = []
+
+            def execute(self, command, timeout=30):
+                self.calls.append((command, timeout))
+                clock[0] += 4.0
+                return 0, '-P _CUST_BYPASS_WA_ ACCEPT\n', ''
+
+        guest = Guest()
+        output = io.StringIO()
+        with mock.patch.object(lifecycle.time, 'monotonic', side_effect=lambda: clock[0]), \
+             redirect_stdout(output):
+            with self.assertRaises(ContractFailure) as result:
+                lifecycle.wait_netfilter_settled(guest, budget=3)
+        self.assertEqual(result.exception.reason, 'native_rules_not_ready')
+        self.assertEqual(len(guest.calls), 1)
+        self.assertAlmostEqual(guest.calls[0][1], 3.0)
+        self.assertIn('PREROUTING_TIMEOUT:1', output.getvalue())
+        self.assertNotIn('-P _CUST_BYPASS_WA_', output.getvalue())
+
+    def test_retry_sleep_never_exceeds_remaining_deadline(self):
+        import lab.kas_lifecycle as lifecycle
+
+        clock = [10.0]
+        sleeps = []
+
+        class Guest:
+            def execute(self, command, timeout=30):
+                return 1, '', 'private-host: No chain/target/match by that name'
+
+        def advance(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        with mock.patch.object(lifecycle.time, 'monotonic', side_effect=lambda: clock[0]), \
+             mock.patch.object(lifecycle.time, 'sleep', side_effect=advance), \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaises(ContractFailure):
+                lifecycle.wait_netfilter_settled(Guest(), budget=1.5)
+        self.assertEqual(sleeps, [1.5])
+
+
+
 class _UninstallGuest:
     """Records phase traffic; per-command scripted returns/raises."""
 
@@ -425,22 +545,41 @@ class RebootPhaseMarkerTests(unittest.TestCase):
                                              'services_restored_after_reboot')
 
     def test_regular_reboot_has_no_foreign_markers(self):
-        result, out, _, _, _, evidence, _ = self._run(
+        result, out, _, monitor, guest, evidence, _ = self._run(
             None, [{'safe': True}, {'safe': True}])
         self.assertTrue(result)
         self.assertNotIn('FOREIGN_REBOOT_', out)
+        expected = ('BASELINE_REBOOT_PRE_CONTRACT',
+                    'BASELINE_REBOOT_RESET_SENT',
+                    'BASELINE_REBOOT_POST_CONTRACT')
+        for marker in expected:
+            self.assertEqual(out.count(marker), 1)
+        self.assertLess(out.index(expected[0]), out.index(expected[1]))
+        self.assertLess(out.index(expected[1]), out.index(expected[2]))
+        monitor.assert_called_once_with('test-monitor', 'system_reset')
+        guest.connect.assert_called_once_with(300)
         evidence.set.assert_called_once_with('KAS_REBOOT', 'PASS',
                                              'services_restored_after_reboot')
 
-    def test_baseline_markers_distinguish_reset(self):
-        result, out, _, _, _, _, _ = self._run(
-            None, [{'safe': True}, {'safe': True}])
-        self.assertTrue(result)
-        markers = ('KAS_REBOOT_PRE_CONTRACT', 'KAS_REBOOT_RESET_SENT',
-                   'KAS_REBOOT_POST_CONTRACT')
-        self.assertEqual([out.count(m) for m in markers], [1, 1, 1])
-        self.assertLess(out.index(markers[0]), out.index(markers[1]))
-        self.assertLess(out.index(markers[1]), out.index(markers[2]))
+    def test_baseline_pre_reset_contract_failure_never_sends_reset(self):
+        from lab import kas_lifecycle as lifecycle
+        guest = mock.Mock()
+        evidence = mock.Mock()
+        out = io.StringIO()
+        with mock.patch.object(lifecycle, 'contract',
+                               side_effect=RuntimeError('PRIVATE-GUEST-DETAIL')), \
+             mock.patch.object(lifecycle, 'send_monitor') as monitor, \
+             redirect_stdout(out):
+            with self.assertRaisesRegex(RuntimeError, 'PRIVATE-GUEST-DETAIL'):
+                lifecycle.reboot(guest, None, evidence,
+                                 {'monitor': 'monitor'}, None)
+        self.assertIn('BASELINE_REBOOT_PRE_CONTRACT', out.getvalue())
+        self.assertNotIn('BASELINE_REBOOT_RESET_SENT', out.getvalue())
+        self.assertNotIn('BASELINE_REBOOT_POST_CONTRACT', out.getvalue())
+        self.assertNotIn('PRIVATE', out.getvalue())
+        self.assertNotIn('FOREIGN_REBOOT_', out.getvalue())
+        monitor.assert_not_called()
+        guest.close.assert_not_called()
 
     def test_baseline_missing_chain_preserves_failure_and_redacts_hook_probe(self):
         from lab import kas_lifecycle as lifecycle
@@ -461,14 +600,24 @@ class RebootPhaseMarkerTests(unittest.TestCase):
             self.assertEqual(monitor.call_count, int(phase == 'POST_RESET'))
             evidence.set.assert_not_called()
 
-    def test_doctor_warning_categories_are_fixed(self):
-        from lab.kas_lifecycle import doctor_warning_categories
-        output = ('[WARN] Project proxy PRIVATE: IPv4 runtime=disabled\n'
-                  '[WARN] magitrickled is running but no effective MT_ PRIVATE\n'
-                  '[WARN] PRIVATE_UNKNOWN\n'
-                  '[WARN] PRIVATE_UNKNOWN2\n')
-        self.assertEqual(doctor_warning_categories(output),
-                         'MT_RULES_ABSENT:1,PROXY_IPV4_DISABLED:1,UNCLASSIFIED:2')
+    def test_baseline_post_reset_contract_failure_marks_exact_phase(self):
+        from lab import kas_lifecycle as lifecycle
+        guest = mock.Mock()
+        evidence = mock.Mock()
+        out = io.StringIO()
+        with mock.patch.object(lifecycle, 'contract', side_effect=[
+                {'safe': True}, RuntimeError('PRIVATE-POST-DETAIL')]), \
+             mock.patch.object(lifecycle, 'send_monitor') as monitor, \
+             mock.patch.object(lifecycle.time, 'sleep'), \
+             redirect_stdout(out):
+            with self.assertRaisesRegex(RuntimeError, 'PRIVATE-POST-DETAIL'):
+                lifecycle.reboot(guest, None, evidence,
+                                 {'monitor': 'monitor'}, None)
+        self.assertEqual(out.getvalue().count('BASELINE_REBOOT_'), 3)
+        self.assertNotIn('PRIVATE', out.getvalue())
+        self.assertNotIn('FOREIGN_REBOOT_', out.getvalue())
+        monitor.assert_called_once_with('monitor', 'system_reset')
+        guest.connect.assert_called_once_with(300)
 
     def test_pre_reset_contract_failure_only_pre_marker(self):
         from lab import kas_lifecycle as lifecycle

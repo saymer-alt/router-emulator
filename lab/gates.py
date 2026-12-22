@@ -28,10 +28,6 @@ REASONS = {'unattempted', 'prerequisite_blocked', 'boot_stages_observed',
            'native_web_import_passed', 'native_web_import_failed',
            'native_web_lifecycle_passed', 'native_web_lifecycle_failed',
            'native_filter_apply_passed', 'native_filter_apply_failed'}
-TLS_REASONS = {'tls_ca_not_trusted', 'tls_hostname_mismatch', 'tls_clock_invalid',
-               'tls_dns_failed', 'tls_connection_failed', 'tls_http_failed',
-               'tls_integrity_mismatch', 'tls_control_failed'}
-REASONS.update(TLS_REASONS)
 REASONS.update({'native_services_duplicate', 'native_services_not_ready', 'native_ownership_invalid',
     'native_proxy_invalid', 'native_policy_invalid', 'native_dns_invalid', 'native_rules_not_ready',
     'native_file_digest_invalid', 'foreign_proxy_changed', 'foreign_cron_changed',
