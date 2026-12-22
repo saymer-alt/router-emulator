@@ -19,7 +19,7 @@ Keenetic/Ported, Entware и [Keenetic Auto Setup (KAS)](https://github.com/sayme
 (совокупный PASS только при передаче всех соответствующих отчётов);
 дополнительный `MIPSEL_AUTOSTART` также подтверждён. Полная установка
 KAS на этом MIPSel-образе не принята из-за отсутствия `ext-utils`.
-Это не эмуляция оригинальной KeeneticOS KN-1010/KN-1012 и не приёмка физического роутера.
+Этот исторический MIPSel-результат не является эмуляцией оригинальной KeeneticOS или приёмкой физического роутера. Отдельная локальная лаборатория KN-1012 описана ниже.
 
 ---
 
@@ -64,7 +64,11 @@ JSON + JUnit + CI Artifacts     (9 гейтов PASS/FAIL/BLOCKED/NOT_TESTED, ф
 - **QEMU Router Emulator** — работает: upstream-эмулятор загружает немодифицированные прошивки
   через реальную цепочку загрузки (BootROM → BL2 → BL31 → U-Boot/KeenBOOT → kernel).
 - **Keenetic/Ported Guest** — Ported 5.1.8 на WR3000P загружается до баннера NDMS
-  (8 стадий доказаны в CI, PR #2); оригинальная KeeneticOS KN-1010/KN-1012 **не** эмулируется.
+  (8 стадий доказаны в CI, PR #2). Отдельно, по историческим локальным отчётам KN1012-05A…13
+  (15.12.2026), оригинальная KeeneticOS 5.1.10 на KN-1012 прошла загрузку, восстановление настроек
+  и Entware; материалы и границы — в [lab/kn1012/README.md](lab/kn1012/README.md) и отчётах
+  [RE-KN1012-522.md](docs/RE-KN1012-522.md), [RE-KN1012-522A.md](docs/RE-KN1012-522A.md),
+  [RE-KN1012-522B.md](docs/RE-KN1012-522B.md). Это не публичный CI, не приёмка KAS и не физическая приёмка.
 - **USB EXT4 / Entware** — доказано в E4-пробах: смонтированный EXT4, рабочий opkg-зеркало,
   реальные DNS-запросы через нативный DNS-прокси.
 - **KAS Installation / Diagnostics / Recovery** — жизненный цикл проходит (Doctor 35/0/0),
@@ -88,8 +92,14 @@ JSON + JUnit + CI Artifacts     (9 гейтов PASS/FAIL/BLOCKED/NOT_TESTED, ф
 - **Ported WR3000P — экспериментальная.** Публичная оценочная прошивка Cudy WR3000P 5.1.8 и
   отдельно опубликованный загрузчик KeenBOOT KB-41 (SHA-256 пиннинг), синтетический NAND
   только для бутстрапа эмулятора, без реального EEPROM. Boot-цепочка и KAS-гейты — часть `main` (слиты PR #2, PR #3).
-- **Keenetic KN-1010 / KN-1012** — только как **целевые сценарии сопоставления**. Оригинальная
-  KeeneticOS в эмуляции не подтверждена; аппаратные пресеты существуют, E2E не проводилось.
+- **Keenetic KN-1012 — локальная лаборатория оригинальной KeeneticOS.** Исторические локальные
+  отчёты KN1012-05A/06/09/10A/11C/12/13 (5.1.10) и отдельные материалы совместимости 5.2.2
+  ([RE-KN1012-522.md](docs/RE-KN1012-522.md), [522A](docs/RE-KN1012-522A.md), [522B](docs/RE-KN1012-522B.md))
+  описывают локальные прогоны; инструкция для агентов — [lab/kn1012/README.md](lab/kn1012/README.md),
+  машиночитаемый контракт — [agent-contract.json](lab/kn1012/agent-contract.json). Базовый пресет
+  платы — [presets/keenetic-kn-1012.ini](presets/keenetic-kn-1012.ini). KAS E2E, физическое устройство
+  и онлайн-сервисы этим не квалифицированы; образы не распространяются.
+- **Keenetic KN-1010** — целевой сценарий сопоставления; отдельного подтверждения оригинальной KeeneticOS нет.
 
 ## KNVR: виртуальная приёмка завершена (27.10.2026)
 
@@ -123,7 +133,8 @@ KAS_ROLLBACK, KAS_UNINSTALL` + дополнительные проверки). �
 | Сохранность чужих ресурсов (посторонний Proxy0, cron) | PASS | `KAS_FOREIGN_RESOURCES`, run 39944171291 | — |
 | Нативный uninstall KAS | **BLOCKED** | `KAS_UNINSTALL`: `native_remove_not_implemented` | В пиновом KAS удаление не реализовано (`--remove/--purge` возвращают код 3); ручная замена не допускается |
 | Нативный transaction gate | **BLOCKED** | `KAS_TRANSACTION_GATE`: `snapshot_gate_blocked` | Продакшн-гейт отвергает `ip global 32767` профиля Ported (допускает `350`); лаборатория сохраняет отказ |
-| Оригинальная KeeneticOS (KN-1010/KN-1012) в эмуляции | **NOT_TESTED** | — | Подтверждённого E2E нет |
+| Оригинальная KeeneticOS KN-1012, базовая готовность (5.1.10) | **PASS (локальные отчёты)** | [lab/kn1012/README.md](lab/kn1012/README.md), исторические KN1012-05A…13 | Отдельный KAS E2E и публичный CI — NOT_TESTED; не физическая приёмка |
+| Оригинальная KeeneticOS KN-1010 в эмуляции | **NOT_TESTED** | — | Подтверждённого E2E нет |
 | Аппаратное field acceptance (потеря питания, Wi-Fi, износ USB, switch offload, внешний NTP/DNS/VPN) | **NOT_TESTED** | `lab/PORTED-E2E.md` → «Acceptance still requiring separate evidence» | Требует физического железа |
 
 Вся лаборатория — часть `main` (слита через PR #1–#3). Контрольная матрица гейтов на
@@ -132,6 +143,10 @@ KAS_ROLLBACK, KAS_UNINSTALL` + дополнительные проверки). �
 (`native_remove_not_implemented`) и `KAS_TRANSACTION_GATE=BLOCKED` (`snapshot_gate_blocked`) —
 ожидаемые ограничения, агрегат честно BLOCKED. Прогон [39944171291](https://github.com/saymer-alt/router-emulator/actions/runs/39944171291)
 (PR #3) — те же статусы до интеграции.
+
+Отдельные локальные отчёты о совместимости KN-1012 с KeeneticOS 5.2.2 и их ограничения
+находятся в [docs/RE-KN1012-522.md](docs/RE-KN1012-522.md), [RE-KN1012-522A.md](docs/RE-KN1012-522A.md)
+и [RE-KN1012-522B.md](docs/RE-KN1012-522B.md); они не входят в эту публичную CI-матрицу.
 
 ## Быстрый запуск
 
