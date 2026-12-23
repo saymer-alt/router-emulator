@@ -1,0 +1,30 @@
+{
+  "name": "KN-1012 original KeeneticOS cold boot",
+  "evidence": "KEENETICOS_VIRTUAL",
+  "steps": [
+    {
+      "action": "wait_serial",
+      "pattern": "(?i)nmbm[^\\r\\n]*successfully (?:attached|created)",
+      "timeout_sec": 150
+    },
+    {
+      "action": "wait_serial",
+      "pattern": "Linux version [0-9]",
+      "timeout_sec": 150
+    },
+    {
+      "action": "wait_serial",
+      "pattern": "(?i)\\bsystem ready\\b",
+      "reject_pattern": "Kernel panic - not syncing",
+      "timeout_sec": 180
+    },
+    {
+      "action": "probe_http",
+      "url": "http://127.0.0.1:8080/",
+      "statuses": [
+        200
+      ],
+      "timeout_sec": 40
+    }
+  ]
+}

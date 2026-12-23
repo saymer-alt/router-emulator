@@ -66,9 +66,12 @@ def run_entware(args, private, credentials, coldboot, evidence):
     if args.stage == 'knvr':
         add_packages(mirror, private / 'cache', Path(__file__).with_name('knvr-packages.lock.json'))
     tls = None
-    if args.stage in ('kas', 'uninstall-packages', 'web', 'web-filter'):
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
         from lab.kas_mirror import KASMirror
         tls = KASMirror(args.kas_dir, args.kas_ref, private, private / 'cache')
+        if args.stage == 'kas-update':
+            from lab.kas_update_e2e import inject_release_routes
+            inject_release_routes(tls)
     completed = {'ok': True}
     steps = coldboot + [wait('Core::Server: system ready', 240),
         {'action': 'wait_serial', 'pattern': r'\[5/5\] "Entware" installed!',
@@ -111,7 +114,13 @@ def run_entware(args, private, credentials, coldboot, evidence):
                 completed['ok'] = False
                 return
             print('KAS PREFLIGHT: native runtime capabilities verified', flush=True)
-            if args.stage in ('kas', 'uninstall-packages', 'web', 'web-filter'):
+            if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
+                if args.stage == 'kas' and args.profile == 'legacy-bridge':
+                    from lab.kas_lifecycle import legacy_bridge_phase
+                    completed['ok'] = legacy_bridge_phase(
+                        guest, tls, args.kas_ref, evidence, phase,
+                        with_ip_global=args.legacy_ip_global == 'true')
+                    return
                 if args.stage == 'web':
                     from lab.kas_web_e2e import lifecycle
                     def reboot_web():
@@ -177,6 +186,9 @@ def run_entware(args, private, credentials, coldboot, evidence):
                 elif args.stage == 'kas':
                     from lab.kas_lifecycle import lifecycle
                     completed['ok'] = lifecycle(guest, tls, args.kas_ref, evidence, context, private, phase)
+                elif args.stage == 'kas-update':
+                    from lab.kas_update_e2e import kas_update
+                    completed['ok'] = kas_update(guest, tls, args.kas_ref, evidence, context, private, phase)
                 else:
                     from lab.uninstall_packages_e2e import uninstall_packages
                     completed['ok'] = uninstall_packages(guest, tls, args.kas_ref, evidence, context, private, phase)
@@ -198,7 +210,7 @@ def run_entware(args, private, credentials, coldboot, evidence):
             preset='cudy-wr3000p-v1', lan_forwards='8080:80;8022:222',
             opt_image=image, archive_image=archive, rtsp_port=cameras.port if cameras else None,
             mirror_port=port, mirror_tls_port=tls_port, after_scenario=probes))
-        if result == 0 and completed['ok'] and args.stage == 'kas':
+        if result == 0 and completed['ok'] and args.stage == 'kas' and args.profile == 'baseline':
             # A separate copy of the pre-install snapshot exercises collision
             # handling without changing the clean profile's nine gate results.
             from lab.kas_lifecycle import foreign_profile
@@ -219,7 +231,13 @@ def main():
     parser.add_argument('--nand-dir', required=True)
     parser.add_argument('--private-dir', required=True)
     parser.add_argument('--report-dir', required=True)
-    parser.add_argument('--stage', choices=('entware', 'preflight', 'kas', 'uninstall-packages', 'knvr', 'web', 'web-filter'), default='kas')
+    parser.add_argument('--stage', choices=('entware', 'preflight', 'kas', 'uninstall-packages', 'kas-update', 'knvr', 'web', 'web-filter'), default='kas')
+    parser.add_argument('--legacy-ip-global', choices=('true', 'false'), default='false',
+                        help='legacy-bridge profile A/B: pre-seed Proxy0 with '
+                             "'ip global auto' as the production create does")
+    parser.add_argument('--profile', choices=('baseline', 'legacy-bridge'), default='baseline',
+                        help='kas stage profile: full lifecycle (baseline) or the issue #50 '
+                             'fresh-Entware + surviving legacy-compatible Proxy0 fixture')
     parser.add_argument('--web-bin')
     parser.add_argument('--knvr-dir')
     parser.add_argument('--knvr-ref')
@@ -227,7 +245,7 @@ def main():
     parser.add_argument('--kas-dir')
     parser.add_argument('--kas-ref', default='6dd6438e2b64bad0fe9205ab6575795f808dabd8')
     args = parser.parse_args()
-    if args.stage in ('kas', 'uninstall-packages', 'web', 'web-filter') and not args.kas_dir:
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter') and not args.kas_dir:
         parser.error('--kas-dir is required for actual KAS execution')
     if args.stage in ('web', 'web-filter') and not args.web_bin:
         parser.error('Web stages require --web-bin for the pinned ARM64 binary')
@@ -248,7 +266,7 @@ def main():
     evidence.reference('keenboot_sha256', '8b8615b345d912187853fea6bef6b1868760fd52ed92ba7c3a380ad5533cbf08')
     for name, filename in (('entware_lock_sha256', 'entware.lock.json'), ('kas_assets_lock_sha256', 'kas-assets.lock.json')):
         evidence.reference(name, hashlib.sha256(Path(__file__).with_name(filename).read_bytes()).hexdigest())
-    if args.stage in ('kas', 'uninstall-packages', 'web', 'web-filter'):
+    if args.stage in ('kas', 'uninstall-packages', 'kas-update', 'web', 'web-filter'):
         evidence.reference('kas_commit', args.kas_ref)
     try:
         nand = private / 'nand'
