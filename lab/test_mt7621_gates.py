@@ -442,6 +442,16 @@ class CliGateTests(unittest.TestCase):
                 self.assertEqual(gate["status"], "FAIL")
                 self.assertEqual(gate["reason"], "report_outcome_mismatch")
 
+    def test_late_failure_after_verified_cli_keeps_gate_pass(self):
+        rows = [row(s["action"]) for s in CLI_STEPS]
+        rows[-1]["outcome"] = "FAIL"  # "show system" failed after CLI proof
+        gates = mg.derive_cli_gates(
+            scenario(steps=CLI_STEPS, name="c"),
+            self.report(rows, outcome="FAIL"))
+        self.assertEqual(gates["PORTED_NDMC_READY"]["status"], "PASS")
+        self.assertEqual(gates["PORTED_NDMC_READY"]["reason"],
+                         "ndm_cli_prompt_and_version_answer_on_telnet")
+
     def test_missing_prompt_is_not_tested(self):
         gates = self.full(steps=(CLI_STEPS[0], CLI_STEPS[2]))
         self.assertEqual(gates["PORTED_NDMC_READY"]["status"], "NOT_TESTED")
