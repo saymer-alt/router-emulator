@@ -20,6 +20,78 @@ def check(condition, code):
         raise RuntimeError(code)
 
 
+def classify_web_error(error):
+    """Public category of a failed probe; never carries guest text."""
+    if isinstance(error, TimeoutError):
+        return 'TIMEOUT'
+    if type(error).__name__ in ('SSHException', 'ChannelException',
+                                'AuthenticationException'):
+        return 'SSH_ERROR'
+    if isinstance(error, (OSError, EOFError)):
+        return 'SSH_ERROR'
+    if isinstance(error, RuntimeError) and 'nonzero' in str(error):
+        return 'COMMAND_NONZERO'
+    return 'PROBE_ERROR'
+
+
+class ClassifiedGuest:
+    """Delegates to the real guest and records the public category of the
+    last failed probe for the FAIL line: category, exit code, elapsed seconds.
+    No guest text, no URLs, no command output leaves the private workspace."""
+
+    def __init__(self, guest):
+        self._guest = guest
+        self.last_failure = 'no probe failed'
+
+    def command(self, text, timeout=30, input_data=None):
+        started = time.monotonic()
+        elapsed = lambda: max(0, int(time.monotonic() - started))
+        try:
+            code, output, stderr = self._guest.execute(
+                text, timeout, input_data)
+        except TimeoutError:
+            self.last_failure = 'TIMEOUT after %ds' % elapsed()
+            raise
+        except Exception as error:
+            self.last_failure = '%s after %ds' % (
+                classify_web_error(error), elapsed())
+            raise
+        if code != 0:
+            self.last_failure = 'COMMAND_NONZERO exit=%d after %ds' % (
+                code, elapsed())
+            raise RuntimeError('guest probe returned nonzero')
+        return output
+
+    def execute(self, text, timeout=30, input_data=None, on_stdout=None):
+        return self._guest.execute(text, timeout, input_data, on_stdout)
+
+    def __getattr__(self, name):
+        return getattr(self._guest, name)
+
+    def public_failure_evidence(self):
+        """Best-effort public facts after a failed phase: the panel's own
+        filtered startup records and whether a panel process survived. Read
+        only; every probe failure degrades to 'unavailable'."""
+        facts = []
+        for label, command in (
+                ('startup_records',
+                 "cat /opt/var/run/kas-control-center.startup 2>/dev/null | "
+                 "sort -u | tr '\\n' ';'"),
+                ('panel_process',
+                 'pgrep -f /opt/bin/kas-control-center >/dev/null 2>&1 '
+                 '&& echo alive || echo absent')):
+            try:
+                code, output, _ = self._guest.execute(command, 10, None)
+                if isinstance(output, bytes):
+                    output = output.decode('utf-8', 'replace')
+                value = str(output or '').strip().replace('\n', ';')
+                facts.append(label + '=' + (
+                    value if code == 0 else 'unavailable'))
+            except Exception:
+                facts.append(label + '=unavailable')
+        return ' '.join(facts)
+
+
 def read_operation(guest):
     raw = guest.command(
         "curl -fSs --noproxy '*' --max-time 10 "
@@ -117,6 +189,43 @@ def check_managed_loopback(guest, port):
     check(malformed_host == '403', 'web_invalid_host_accepted')
 
 
+MANAGE_START_DENY_CATEGORIES = (
+    ('untracked Web process found; refusing duplicate', 'UNTRACKED_PROCESS'),
+    ('panel port is occupied or unavailable; choose another port;'
+     ' other services unchanged', 'PORT_UNAVAILABLE'),
+    ('Web process did not remain active', 'PROCESS_NOT_ACTIVE'),
+    ('Web process still draining; do not force kill during import',
+     'STILL_DRAINING'),
+    ('runtime directory unavailable', 'RUNTIME_DIR'),
+    ('cannot create private startup log', 'STARTUP_LOG'),
+    ('stale/unverifiable pid; inspect manually', 'STALE_PID'),
+    ('recorded pid is alive; inspect manually', 'LIVE_PID'),
+)
+
+
+def manage_deny_category(stderr_text):
+    if isinstance(stderr_text, bytes):
+        stderr_text = stderr_text.decode('utf-8', 'replace')
+    stderr_text = str(stderr_text or '')
+    for message, category in MANAGE_START_DENY_CATEGORIES:
+        if message in stderr_text:
+            return category
+    return 'OTHER_MANAGE_DENY'
+
+
+def managed_start(guest):
+    """Run the pinned service start; on refusal print a fixed category."""
+    code, _, errors = guest.execute(
+        'sh /opt/etc/init.d/S98kas-control-center start', timeout=60)
+    if code != 0:
+        category = manage_deny_category(errors or '')
+        print('KAS WEB: manage start denied category=' + category, flush=True)
+        if hasattr(guest, 'last_failure'):
+            guest.last_failure = 'MANAGE_START_DENIED category=' + category
+        raise RuntimeError('web_service_start_denied')
+    return code
+
+
 def test_opt_in_service(guest, mirror, evidence, reboot=None):
     """Native guest installation/stop/remove of ONLY the dedicated Web files."""
     key = 'web/control-center/kas-web-manage.sh'
@@ -135,7 +244,7 @@ def test_opt_in_service(guest, mirror, evidence, reboot=None):
         check(guest.command('sh /opt/etc/init.d/S98kas-control-center status') ==
               'NOT_RUNNING', 'web_service_implicit_start')
         phase = 'SERVICE_START'
-        guest.command('sh /opt/etc/init.d/S98kas-control-center start', timeout=30)
+        managed_start(guest)
         check(guest.command('sh /opt/etc/init.d/S98kas-control-center status') ==
               'RUNNING', 'web_service_start_failed')
         # Stage 4 installs an HTTP listener only on the private Home br0
@@ -215,12 +324,17 @@ def test_opt_in_service(guest, mirror, evidence, reboot=None):
             # No KAS password by default. Then explicitly opt in to a private
             # LAN password while router-owned KeenDNS proxy auth is delegated.
             # All credentials here are disposable lab literals, never real.
-            guest.command(
+            password_setup = (
                 "umask 077; printf '%s\\n' 'lab-local-panel-password-1234'"
                 " > /opt/etc/kas-control-center.password; "
                 "printf '%s\\n' 'https://kas.lab.keenetic.pro'"
-                " > /opt/etc/kas-control-center.proxy-origin", timeout=15)
-            guest.command('sh /opt/etc/init.d/S98kas-control-center start', timeout=30)
+                " > /opt/etc/kas-control-center.proxy-origin")
+            try:
+                guest.command(password_setup, timeout=15)
+            except Exception:
+                print('KAS WEB: password file write failed', flush=True)
+                raise
+            managed_start(guest)
             phase = 'PASSWORD_REQUIRED'
             direct = guest.command(
                 "curl -sS --noproxy '*' --max-time 5 -o /dev/null"
@@ -265,7 +379,18 @@ def test_opt_in_service(guest, mirror, evidence, reboot=None):
     except Exception:
         evidence.check('KAS_WEB_LIFECYCLE', 'FAIL', 'native_web_lifecycle_failed')
         # No guest data, URLs, credentials or command output in public logs.
-        print('KAS WEB: service lifecycle FAIL at ' + phase, flush=True)
+        if isinstance(guest, ClassifiedGuest):
+            last_failure = str(guest.last_failure)
+            try:
+                public_evidence = str(guest.public_failure_evidence())
+            except Exception:
+                public_evidence = 'unavailable'
+        else:
+            last_failure = 'unavailable'
+            public_evidence = 'unavailable'
+        print('KAS WEB: service lifecycle FAIL at ' + phase
+              + ' (last probe: ' + last_failure + '; '
+              + public_evidence + ')', flush=True)
         return False
     finally:
         # Do not delete managed files after any failure: ownership checks
@@ -278,6 +403,8 @@ def test_opt_in_service(guest, mirror, evidence, reboot=None):
 
 def lifecycle(guest, mirror, revision, evidence, web_binary, reboot=None):
     evidence.check('KAS_WEB_IMPORT', 'NOT_TESTED', 'unattempted')
+    # Public per-attempt failure classification for the FAIL line below.
+    guest = ClassifiedGuest(guest)
     # Match the proven normal KAS lifecycle: trusted pinned sources and
     # guest TLS mapping must be prepared BEFORE any real installer invocation.
     try:
@@ -402,7 +529,8 @@ def lifecycle(guest, mirror, revision, evidence, web_binary, reboot=None):
         evidence.check('KAS_WEB_IMPORT', 'FAIL', 'native_web_import_failed')
         # Public output is a fixed allowlisted phase name only, never a raw
         # guest exception/URL/config. Detailed command output remains private.
-        print('KAS WEB: FAIL at ' + phase, flush=True)
+        print('KAS WEB: FAIL at ' + phase
+              + ' (last probe: ' + guest.last_failure + ')', flush=True)
         return False
     finally:
         if process_started:
