@@ -34,6 +34,59 @@ def classify_web_error(error):
     return 'PROBE_ERROR'
 
 
+STARTUP_RECORD_CATEGORIES = (
+    'PORT_BIND_FAILED',
+    'PANEL_SETTINGS_SAVE_FAILED',
+    'LEGACY_PORT_MIGRATED',
+    'AUTO_PORT_SELECTED',
+    'PANEL_ADDRESS',
+)
+STARTUP_RECORD_NONE = 'NONE'
+STARTUP_RECORD_OTHER = 'OTHER_STARTUP_RECORD'
+
+
+def _public_text(output):
+    if isinstance(output, bytes):
+        return output.decode('utf-8', errors='replace')
+    if isinstance(output, str):
+        return output
+    return None
+
+
+def classify_startup_records(output):
+    """Map startup record text to fixed allowlisted public categories.
+    Raw record text, addresses and values are never returned."""
+    text = _public_text(output)
+    if text is None:
+        return STARTUP_RECORD_OTHER
+    categories = set()
+    unknown = False
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        for category in STARTUP_RECORD_CATEGORIES:
+            if line.startswith(category + ':'):
+                categories.add(category)
+                break
+        else:
+            unknown = True
+    if unknown:
+        categories.add(STARTUP_RECORD_OTHER)
+    if not categories:
+        return STARTUP_RECORD_NONE
+    return '+'.join(sorted(categories))
+
+
+def classify_panel_process(output):
+    """Return only alive, absent or unavailable for the panel probe."""
+    text = _public_text(output)
+    if text is None:
+        return 'unavailable'
+    value = text.strip()
+    return value if value in ('alive', 'absent') else 'unavailable'
+
+
 class ClassifiedGuest:
     """Delegates to the real guest and records the public category of the
     last failed probe for the FAIL line: category, exit code, elapsed seconds.
@@ -60,7 +113,13 @@ class ClassifiedGuest:
             self.last_failure = 'COMMAND_NONZERO exit=%d after %ds' % (
                 code, elapsed())
             raise RuntimeError('guest probe returned nonzero')
-        return output
+        if isinstance(output, bytes):
+            output = output.decode('utf-8', errors='replace')
+        elif output is None:
+            output = ''
+        elif not isinstance(output, str):
+            output = str(output)
+        return output.strip()
 
     def execute(self, text, timeout=30, input_data=None, on_stdout=None):
         return self._guest.execute(text, timeout, input_data, on_stdout)
@@ -69,24 +128,26 @@ class ClassifiedGuest:
         return getattr(self._guest, name)
 
     def public_failure_evidence(self):
-        """Best-effort public facts after a failed phase: the panel's own
-        filtered startup records and whether a panel process survived. Read
-        only; every probe failure degrades to 'unavailable'."""
+        """Best-effort read-only public status after a failed phase.
+
+        Only explicit allowlisted fixed categories are emitted; raw startup
+        records, addresses, URLs, credentials and command output never leave
+        the private workspace. Any diagnostic failure degrades to unavailable
+        and never masks the original FAIL."""
         facts = []
-        for label, command in (
+        for label, command, classifier in (
                 ('startup_records',
                  "cat /opt/var/run/kas-control-center.startup 2>/dev/null | "
-                 "sort -u | tr '\\n' ';'"),
+                 "sort -u | tr '\\n' ';'", classify_startup_records),
                 ('panel_process',
                  'pgrep -f /opt/bin/kas-control-center >/dev/null 2>&1 '
-                 '&& echo alive || echo absent')):
+                 '&& echo alive || echo absent', classify_panel_process)):
             try:
                 code, output, _ = self._guest.execute(command, 10, None)
-                if isinstance(output, bytes):
-                    output = output.decode('utf-8', 'replace')
-                value = str(output or '').strip().replace('\n', ';')
-                facts.append(label + '=' + (
-                    value if code == 0 else 'unavailable'))
+                if code != 0:
+                    facts.append(label + '=unavailable')
+                    continue
+                facts.append(label + '=' + classifier(output))
             except Exception:
                 facts.append(label + '=unavailable')
         return ' '.join(facts)
@@ -214,9 +275,16 @@ def manage_deny_category(stderr_text):
 
 
 def managed_start(guest):
-    """Run the pinned service start; on refusal print a fixed category."""
-    code, _, errors = guest.execute(
-        'sh /opt/etc/init.d/S98kas-control-center start', timeout=60)
+    """Run the pinned service start; print only a fixed public category."""
+    try:
+        code, _, errors = guest.execute(
+            'sh /opt/etc/init.d/S98kas-control-center start', timeout=30)
+    except Exception as error:
+        category = classify_web_error(error)
+        print('KAS WEB: manage start failed category=' + category, flush=True)
+        if hasattr(guest, 'last_failure'):
+            guest.last_failure = 'MANAGE_START_FAILED category=' + category
+        raise
     if code != 0:
         category = manage_deny_category(errors or '')
         print('KAS WEB: manage start denied category=' + category, flush=True)
