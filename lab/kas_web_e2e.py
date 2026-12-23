@@ -138,7 +138,7 @@ class ClassifiedGuest:
         for label, command, classifier in (
                 ('startup_records',
                  "cat /opt/var/run/kas-control-center.startup 2>/dev/null | "
-                 "sort -u | tr '\\n' ';'", classify_startup_records),
+                 "sort -u", classify_startup_records),
                 ('panel_process',
                  'pgrep -f /opt/bin/kas-control-center >/dev/null 2>&1 '
                  '&& echo alive || echo absent', classify_panel_process)):

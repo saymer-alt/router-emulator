@@ -169,6 +169,27 @@ class ProbeClassificationTests(unittest.TestCase):
         evidence = kas_web_e2e.ClassifiedGuest(guest).public_failure_evidence()
         self.assertEqual(evidence, 'startup_records=NONE panel_process=alive')
 
+    def test_public_failure_evidence_multiple_startup_records_safe(self):
+        guest = Mock()
+        guest.execute.side_effect = [
+            (0, b'AUTO_PORT_SELECTED: 18080 occupied; using 18081\n'
+                b'PANEL_ADDRESS: 192.168.1.77:18081\n'
+                b'PORT_BIND_FAILED: requested listener unavailable 10.0.0.1\n'
+                b'token=STARTUP_SECRET password=hunter2\n', b''),
+            (0, b'absent\n', b'')]
+        evidence = kas_web_e2e.ClassifiedGuest(guest).public_failure_evidence()
+        self.assertEqual(
+            evidence,
+            'startup_records=AUTO_PORT_SELECTED+OTHER_STARTUP_RECORD+'
+            'PANEL_ADDRESS+PORT_BIND_FAILED panel_process=absent')
+        for sentinel in ('192.168.1.77', '10.0.0.1', 'STARTUP_SECRET',
+                         'hunter2', 'occupied', 'requested listener'):
+            self.assertNotIn(sentinel, evidence)
+        startup_cmd = guest.execute.call_args_list[0].args[0]
+        self.assertIn('sort -u', startup_cmd)
+        self.assertNotIn('tr ', startup_cmd)
+        self.assertNotIn(';', startup_cmd)
+
     def test_public_failure_evidence_never_publishes_private_values(self):
         private_lines = (
             'PANEL_ADDRESS: 192.168.1.50:18080\n'
