@@ -69,6 +69,26 @@ The separate `MIPSEL_AUTOSTART` gate is not counted among the 19.
 | Stage C lifecycle | Real guest service restart **40/40**, persistence **47/47**, autonomous `rc.unslung` startup **59/59**: PASS ([#85](https://github.com/saymer-alt/router-emulator/pull/85), [#84](https://github.com/saymer-alt/router-emulator/pull/84), [#86](https://github.com/saymer-alt/router-emulator/pull/86)); tasks [#73](https://github.com/saymer-alt/router-emulator/issues/73), [#81](https://github.com/saymer-alt/router-emulator/issues/81) completed | Real power loss, spontaneous USB disconnection, wear, peripheral timing |
 | BusyBox 1.38 timezone probe | MIPSel-only **lab** skip of optional `wget` TZ GET: **33/33** no-SEGV Entware bootstrap ([#83](https://github.com/saymer-alt/router-emulator/pull/83)); upstream issue [#82](https://github.com/saymer-alt/router-emulator/issues/82) remains open | Fix to BusyBox timeout SIGSEGV, NDMS/RCI lock, or automatic timezone detection |
 | KAS on MT7621 Ported 5.1.8 | Exact **guarded refusal PASS** ([#90](https://github.com/saymer-alt/router-emulator/pull/90)), missing required `ext-utils`; **KAS installation BLOCKED** | KAS/Mihomo/MagiTrickle installed or functional |
+
+**One-time Ported-only exception experiment (not a supported KAS profile).** The
+original guest KAS smoke and pinned `install.sh` are retained verbatim. An
+explicit `--lab-ext-utils-exception` switch to `lab/mt7621/kas_smoke.py`
+creates an **in-memory disposable copy** of the pinned installer, changing
+exactly one `ext-utils` component condition. It is allowed only when the
+native NDMS inventory lacks **exactly** `ext-utils` and the already mounted
+external EXT4 `/opt` passes an additional write/read/delete probe.
+All other KAS component, RAM, Netfilter, ownership and safety gates remain
+unchanged. Original KAS source/production firmware are NEVER patched;
+the modified source is verified over private guest SSH and is not uploaded.
+The independent workflow `.github/workflows/mt7621-kas-ext-utils-lab.yml`
+reports `lab_ext_utils_exception_applied`, `guest_source_verified` and
+a sanitized KAS phase. `BLOCKED` is **not** KAS installed, and even
+`PASS` would only evidence an **unsupported disposable lab experiment**.
+Disabling firmware-native EXT4 checks/repair is **not** intended or permitted
+on physical Keenetic or in public KAS stable. The legacy negative
+`--expect-guarded-refusal` test remains unchanged and cannot run with
+the exception switch.
+
 | Candidate Ported 5.2 Beta 3 | QEMU boot/NDMS and CLI reached; **11/12** scenario steps, final `ext-utils` inventory marker absent ([#92](https://github.com/saymer-alt/router-emulator/pull/92), [run](https://github.com/saymer-alt/router-emulator/actions/runs/43872006396)) | KAS compatibility; current candidate is not evidence of `ext-utils` support |
 | Separate ARM64 Ported Netfilter flakiness | [#41](https://github.com/saymer-alt/router-emulator/issues/41): diagnostic categorization exists in `lab/kas_lifecycle.py`, causal regression investigation remains open | Proven root cause or MT7621-only failure |
 
@@ -77,6 +97,31 @@ Do not treat green host unit tests as live guest acceptance. No private UART,
 NAND, firmware or credentials should be published; the guest is WAN-offline and
 host forwards are loopback-only. TeleMT product development has its own task
 stream and is not changed by this documentation update.
+
+### KAS MIPSel base-IPK acceptance (disposable Ported 5.1.8)
+
+After the previous **verified** `ext-utils` lab-only exception passed, the real
+KAS installer stopped at `IPK_UNAVAILABLE`. That category does not establish
+the exact missing package. The initial 25-package Entware lock was designed
+for native Entware bootstrap, not full KAS prerequisites.
+
+`lab/mt7621/kas-base-mipsel.lock.json` is a **separate additive 11-IPK lock**:
+six KAS base requirements (`ca-bundle curl jq iptables nano cron`) plus
+`libcurl libopenssl libnghttp2 zlib libatomic`. Each official MIPSel soft-float
+package was checked against its published `Size` and SHA256. No AArch64
+assets, firmware modifications or WAN traffic from the guest are allowed.
+`lab/mt7621/kas_base_deps.py` rejects incorrect arch/origin, missing transitive
+dependencies, surplus packages, malformed digests and upstream source drift
+before the guest runs; `add_packages()` validates every downloaded IPK.
+
+`python3 -m lab.mt7621.kas_smoke ... --lab-ext-utils-exception --kas-base-deps`
+extends **only** the ephemeral loopback Entware feed; the original 25-package
+bootstrap, historical refusal scenario and public stable KAS are unchanged.
+The dedicated workflow `.github/workflows/mt7621-kas-base-ipk-lab.yml`
+requires evidence from actual guest `opkg list-installed` that **all six**
+base packages are installed. An additional `BLOCKED` (for example a later
+missing Mihomo/MagiTrickle release asset) is a *diagnostic*, never KAS PASS.
+Do not merge, export or run the lab-only patched KAS on physical Keenetic.
 
 ## Quick start (Linux x86_64, incl. WSL2)
 

@@ -83,3 +83,14 @@ diff <(git show upstream/main:README.md | tail -n +2) \
   [KAS](https://github.com/saymer-alt/router-emulator/actions/runs/40556374489),
   [KNVR](https://github.com/saymer-alt/router-emulator/actions/runs/40556374393).
 - Старые собранные `src/qemu` не использовать для первичной проверки: чистая сборка обязательна.
+
+## Синхронизация с версией 4.2 (18.12.2026)
+
+- Исходный релиз upstream: [v4.2](https://github.com/stavultras/router-emulator/releases/tag/v4.2), коммит `de5b1f44f8a87e255839b9da9bdfc0f95ed15fc1`. Upstream `main` `47788a0` (пресет Cudy WR1300S) в фиксированный v4.2 не входит и не интегрирован.
+- Интеграционная ветка `sync/upstream-v4.2` от `main` (`8dcaa06`): merge upstream `cf2056c`, перенос PR #119 `833294b`, перенумерация `04578d3`, `build.sh` `a9ab595`.
+- Коллизия `0064`: upstream добавил `0064-hw-mips-mt7621-honor-BOOT_SRAM_BASE-for-self-loading.patch`; наши патчи перенумерованы в `0065` (FE IRQ), `0066` (GIC/GCR) и `0067` (WO ring reset из PR #119). Path-фильтры workflow и `lab/test_fe_routing.py` обновлены; серия из 67 патчей применяется на чистом клоне QEMU v10.1.0.
+- `AGENTS.md` форка сохранён; текст upstream — в `AGENTS.upstream.md`; `REFERENCE.md` добавлен. `README.md` форка не изменялся; `README.ru.md` и тело `README.upstream.md` совпадают с upstream v4.2.
+- `VERSION` намеренно оставлен `4.1`: изменение и релиз — только с согласия владельца (см. Issue #118). Рекомендация: следующий бинарный релиз `4.2`; версия `X.Y.Z` в `build.yml` — presets-only.
+- `build.sh` исправлен отдельным коммитом `a9ab595` (Python ≥3.9, `-ldl`, libslirp ≥4.7/rpath, Issue #120).
+- Приёмка KN-1012 и сборка: `docs/RE-UPSTREAM-42.md`; матрица совместимости обновлена в `docs/evidence-kn1012-522a/matrix.md`.
+- CI `Build/release` и лабораторные проверки — по Draft PR ветки; merge в `main` не выполнялся.

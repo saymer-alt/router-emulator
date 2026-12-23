@@ -4,6 +4,9 @@
 # build is not needed for the MT7621 stand and is skipped to save time.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  (cd "$repo" && python3 -m lab.dependency_preflight --ci-auto)
+fi
 target=${1:?new native build directory required}
 mkdir -p "$target"
 target=$(cd "$target" && pwd)
