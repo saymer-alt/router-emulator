@@ -20,6 +20,40 @@ import re
 import time
 
 from lab.kas_lifecycle import install, prepare, put
+from lab.kas_web_e2e import ClassifiedGuest, classify_web_error
+
+FILTER_PUBLIC_ERROR_LABELS = frozenset((
+    'apply_not_accepted',
+    'apply_not_running',
+    'broken_candidate_accepted',
+    'clear_not_accepted',
+    'cross_origin_apply_accepted',
+    'excluded_node_still_listed',
+    'filter_apply_nonzero',
+    'filter_fail_has_no_exit',
+    'filter_operation_timeout',
+    'filter_api_leaked_inspect',
+    'filter_api_leaked_preview',
+    'filter_api_leaked_apply',
+    'filter_api_leaked_clear',
+    'gate_a_accepted_stale',
+    'gate_a_rejected_fresh',
+    'inspect_digest_invalid',
+    'inspect_failed',
+    'invalid_web_binary',
+    'preview_incomplete',
+    'preview_rejected',
+    'provider_listing_timeout',
+    'provider_payload_missing',
+    'providers_not_visible',
+    'seed_import_not_accepted',
+    'stale_apply_accepted',
+    'stale_apply_wrong_reason',
+    'unexpected_existing_filters',
+    'unexpected_filter_result',
+    'web_binary_integrity_error',
+    'web_binary_not_executable_on_guest',
+))
 
 PROVIDER_A = 'lab-first'
 PROVIDER_B = 'lab-second'
@@ -36,6 +70,17 @@ IMPORTER = '/opt/lab/config-import.sh'
 def check(condition, code):
     if not condition:
         raise RuntimeError(code)
+
+
+def public_filter_error_label(error):
+    """Return only an allowlisted fixed failure label or generic category."""
+    try:
+        if (isinstance(error, RuntimeError)
+                and str(error) in FILTER_PUBLIC_ERROR_LABELS):
+            return str(error)
+        return classify_web_error(error)
+    except Exception:
+        return 'PROBE_ERROR'
 
 
 def wait_until(action, seconds, code):
@@ -175,6 +220,8 @@ def import_via_web(guest, seed_path):
 
 def lifecycle(guest, mirror, revision, evidence, web_binary):
     evidence.check('KAS_FILTER_APPLY', 'NOT_TESTED', 'unattempted')
+    # Public per-attempt failure classification for the FAIL line below.
+    guest = ClassifiedGuest(guest)
     try:
         prepare(guest, mirror, revision)
     except Exception:
@@ -393,8 +440,9 @@ def lifecycle(guest, mirror, revision, evidence, web_binary):
         return True
     except Exception as error:
         evidence.check('KAS_FILTER_APPLY', 'FAIL', 'native_filter_apply_failed')
-        # RuntimeError labels are fixed identifiers raised by check() or
-        # guest.command; any other exception class is printed without content.
-        label = str(error) if isinstance(error, RuntimeError)             else type(error).__name__
-        print('KAS FILTER: FAIL at %s (%s)' % (phase, label[:60]), flush=True)
+        # Public output is a fixed allowlisted label or generic category only;
+        # arbitrary RuntimeError messages never reach public logs.
+        label = public_filter_error_label(error)
+        print('KAS FILTER: FAIL at %s (%s; last probe: %s)'
+              % (phase, label[:60], guest.last_failure), flush=True)
         return False
