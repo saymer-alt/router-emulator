@@ -5,7 +5,8 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 GATES = ('BOOT_READY', 'AUTH_READY', 'ENTWARE_READY', 'KAS_PREFLIGHT',
-         'KAS_INSTALL', 'KAS_DOCTOR', 'KAS_REBOOT', 'KAS_ROLLBACK', 'KAS_UNINSTALL')
+         'KAS_INSTALL', 'KAS_DOCTOR', 'KAS_REBOOT', 'KAS_ROLLBACK', 'KAS_UNINSTALL',
+         'KAS_UNINSTALL_PACKAGES', 'KAS_UPDATE_E2E')
 STATUSES = ('PASS', 'FAIL', 'BLOCKED', 'NOT_TESTED')
 CAPABILITIES = ('ndmc', 'native_rci', 'dns_filter', 'opkg_kmod_netfilter', 'dns_tls_or_https',
                 'proxy_client', 'netfilter_mark', 'netfilter_connmark', 'tun',
@@ -21,16 +22,33 @@ REASONS = {'unattempted', 'prerequisite_blocked', 'boot_stages_observed',
            'native_command_verified', 'execution_failed', 'component_absent', 'runtime_capability_unavailable',
            'native_installer_failed', 'native_doctor_failed', 'doctor_warning', 'verified_tls_source_failed',
            'native_remove_not_implemented', 'snapshot_gate_blocked', 'native_reboot_failed',
-           'native_rollback_failed', 'native_update_failed', 'idempotence_failed', 'rollback_not_exercised'}
+           'native_rollback_failed', 'native_update_failed', 'idempotence_failed', 'rollback_not_exercised',
+           'uninstall_not_delivered', 'uninstall_candidate_unreviewed',
+           'uninstall_packages_passed', 'uninstall_packages_failed', 'watchdog_lock_blocked',
+           'native_web_import_passed', 'native_web_import_failed',
+           'native_web_lifecycle_passed', 'native_web_lifecycle_failed',
+           'native_filter_apply_passed', 'native_filter_apply_failed'}
 REASONS.update({'native_services_duplicate', 'native_services_not_ready', 'native_ownership_invalid',
-    'lab_process_provenance_unproven', 'lab_manual_stop_failed', 'native_uninstall_guard_failed',
     'native_proxy_invalid', 'native_policy_invalid', 'native_dns_invalid', 'native_rules_not_ready',
     'native_file_digest_invalid', 'foreign_proxy_changed', 'foreign_cron_changed',
     'foreign_setup_failed', 'native_socks_not_ready', 'native_command_failed', 'native_command_timed_out',
     'mihomo_config_changed', 'magi_config_changed', 'watchdog_changed', 'hook_changed',
-    'crontab_changed', 'ledger_changed', 'proxy_changed', 'policy_changed', 'netfilter_changed'})
-CHECKS = ('KAS_IDEMPOTENCE', 'KAS_INSTALL_INTERRUPTION', 'KAS_UPDATE', 'KAS_FOREIGN_RESOURCES', 'KAS_FOREIGN_DOCTOR',
-          'KAS_UNINSTALL_SNAPSHOT', 'KAS_TRANSACTION_GATE', 'KAS_WAN_RESTART_GUARD', 'KAS_UNINSTALL_GUARD', 'KAS_MANUAL_STOP')
+    'crontab_changed', 'ledger_changed', 'proxy_changed', 'policy_changed', 'netfilter_changed',
+    'legacy_bridge_setup_failed', 'legacy_bridge_changed', 'legacy_bridge_reactivated',
+    'kas_update_stage_passed', 'kas_update_stage_failed', 'kas_update_release_upgrade_passed',
+    'kas_update_noop_passed', 'kas_update_idempotent_passed', 'kas_update_netfail_refused',
+    'kas_update_modified_refused', 'kas_update_foreign_cron_reviewed',
+    'kas_update_commit_failure_verified', 'kas_update_busy_refused', 'kas_update_inertness_passed',
+    'kas_update_exitcodes_passed', 'kas_update_tls_delivery_failed', 'kas_update_fixture_unavailable',
+    'kas_update_precondition_missing'})
+CHECKS = ('KAS_LEGACY_RULES', 'KAS_IDEMPOTENCE', 'KAS_INSTALL_INTERRUPTION', 'KAS_UPDATE', 'KAS_FOREIGN_RESOURCES',
+          'KAS_FOREIGN_DOCTOR', 'KAS_UNINSTALL_SNAPSHOT', 'KAS_TRANSACTION_GATE', 'KAS_WAN_RESTART_GUARD', 'KAS_UNINSTALL_GUARD',
+          'KAS_UNINSTALL_PACKAGES_REPEAT', 'KAS_UNINSTALL_PACKAGES_REBOOT',
+          'KAS_UPDATE_RELEASE_UPGRADE', 'KAS_UPDATE_NOOP', 'KAS_UPDATE_IDEMPOTENT',
+          'KAS_UPDATE_NETFAIL_REFUSAL', 'KAS_UPDATE_MODIFIED_REFUSAL', 'KAS_UPDATE_FOREIGN_CRON_REVIEW',
+          'KAS_UPDATE_COMMIT_FAILURE', 'KAS_UPDATE_BUSY_REFUSAL', 'KAS_UPDATE_INERTNESS',
+          'KAS_UPDATE_EXITCODES', 'KAS_WEB_IMPORT', 'KAS_WEB_LIFECYCLE',
+          'KAS_FILTER_APPLY')
 
 
 class Evidence:

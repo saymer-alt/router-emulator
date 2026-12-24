@@ -13,6 +13,14 @@ Keenetic/Ported, Entware и [Keenetic Auto Setup (KAS)](https://github.com/sayme
 [English: README.upstream.md](README.upstream.md) · [Русский: README.ru.md](README.ru.md) ·
 Сборка: [Linux](README.build.linux.md) · [Windows](README.build.windows.md).
 
+**MT7621 / MIPSel, Xiaomi Mi Router 3G (Ported 5.1.8):**
+[матрица готовности и ссылки на гостевые испытания](lab/mt7621/README.md).
+На 17.11.2026 19 основных гейтов имеют независимые подтверждения PASS
+(совокупный PASS только при передаче всех соответствующих отчётов);
+дополнительный `MIPSEL_AUTOSTART` также подтверждён. Полная установка
+KAS на этом MIPSel-образе не принята из-за отсутствия `ext-utils`.
+Этот исторический MIPSel-результат не является эмуляцией оригинальной KeeneticOS или приёмкой физического роутера. Отдельная локальная лаборатория KN-1012 описана ниже.
+
 ---
 
 ## Назначение проекта
@@ -56,7 +64,11 @@ JSON + JUnit + CI Artifacts     (9 гейтов PASS/FAIL/BLOCKED/NOT_TESTED, ф
 - **QEMU Router Emulator** — работает: upstream-эмулятор загружает немодифицированные прошивки
   через реальную цепочку загрузки (BootROM → BL2 → BL31 → U-Boot/KeenBOOT → kernel).
 - **Keenetic/Ported Guest** — Ported 5.1.8 на WR3000P загружается до баннера NDMS
-  (8 стадий доказаны в CI, PR #2); оригинальная KeeneticOS KN-1010/KN-1012 **не** эмулируется.
+  (8 стадий доказаны в CI, PR #2). Отдельно, по историческим локальным отчётам KN1012-05A…13
+  (15.12.2026), оригинальная KeeneticOS 5.1.10 на KN-1012 прошла загрузку, восстановление настроек
+  и Entware; материалы и границы — в [lab/kn1012/README.md](lab/kn1012/README.md) и отчётах
+  [RE-KN1012-522.md](docs/RE-KN1012-522.md), [RE-KN1012-522A.md](docs/RE-KN1012-522A.md),
+  [RE-KN1012-522B.md](docs/RE-KN1012-522B.md). Это не публичный CI, не приёмка KAS и не физическая приёмка.
 - **USB EXT4 / Entware** — доказано в E4-пробах: смонтированный EXT4, рабочий opkg-зеркало,
   реальные DNS-запросы через нативный DNS-прокси.
 - **KAS Installation / Diagnostics / Recovery** — жизненный цикл проходит (Doctor 35/0/0),
@@ -80,10 +92,29 @@ JSON + JUnit + CI Artifacts     (9 гейтов PASS/FAIL/BLOCKED/NOT_TESTED, ф
 - **Ported WR3000P — экспериментальная.** Публичная оценочная прошивка Cudy WR3000P 5.1.8 и
   отдельно опубликованный загрузчик KeenBOOT KB-41 (SHA-256 пиннинг), синтетический NAND
   только для бутстрапа эмулятора, без реального EEPROM. Boot-цепочка и KAS-гейты — часть `main` (слиты PR #2, PR #3).
-- **Keenetic KN-1010 / KN-1012** — только как **целевые сценарии сопоставления**. Оригинальная
-  KeeneticOS в эмуляции не подтверждена; аппаратные пресеты существуют, E2E не проводилось.
+- **Keenetic KN-1012 — локальная лаборатория оригинальной KeeneticOS.** Исторические локальные
+  отчёты KN1012-05A/06/09/10A/11C/12/13 (5.1.10) и отдельные материалы совместимости 5.2.2
+  ([RE-KN1012-522.md](docs/RE-KN1012-522.md), [522A](docs/RE-KN1012-522A.md), [522B](docs/RE-KN1012-522B.md))
+  описывают локальные прогоны; инструкция для агентов — [lab/kn1012/README.md](lab/kn1012/README.md),
+  машиночитаемый контракт — [agent-contract.json](lab/kn1012/agent-contract.json). Базовый пресет
+  платы — [presets/keenetic-kn-1012.ini](presets/keenetic-kn-1012.ini). KAS E2E, физическое устройство
+  и онлайн-сервисы этим не квалифицированы; образы не распространяются.
+- **Keenetic KN-1010** — целевой сценарий сопоставления; отдельного подтверждения оригинальной KeeneticOS нет.
 
-## Текущая готовность
+## KNVR: виртуальная приёмка завершена (27.10.2026)
+
+**17/17 этапов KNVR — PASS; 45 тестов стенда — PASS.** Проверены настоящий FFmpeg,
+три синтетических RTSP-канала, отдельный EXT4-образ, очистка под давлением на диск,
+удаление с сохранением данных и восстановление после reset через Cron.
+Платформенный KAS CI и OpenWrt regression также завершились успешно.
+[Результаты KNVR](https://github.com/saymer-alt/router-emulator/actions/runs/40454496615)
+· [Описание стенда](lab/KNVR.md).
+
+## Базовая матрица KAS (исторические прогоны)
+
+Ниже зафиксированы результаты старого пина KAS `6dd6438e` и указанных прогонов.
+Их BLOCKED относятся к тому исходному коду и не являются незавершёнными этапами
+новой приёмки KNVR: её собственный итог `knvr.json` — **PASS**.
 
 Статусы гейтов — из JSON/JUnit-отчётов лаборатории (`lab/gates.py`: девять гейтов
 `BOOT_READY, AUTH_READY, ENTWARE_READY, KAS_PREFLIGHT, KAS_INSTALL, KAS_DOCTOR, KAS_REBOOT,
@@ -102,7 +133,8 @@ KAS_ROLLBACK, KAS_UNINSTALL` + дополнительные проверки). �
 | Сохранность чужих ресурсов (посторонний Proxy0, cron) | PASS | `KAS_FOREIGN_RESOURCES`, run 39944171291 | — |
 | Нативный uninstall KAS | **BLOCKED** | `KAS_UNINSTALL`: `native_remove_not_implemented` | В пиновом KAS удаление не реализовано (`--remove/--purge` возвращают код 3); ручная замена не допускается |
 | Нативный transaction gate | **BLOCKED** | `KAS_TRANSACTION_GATE`: `snapshot_gate_blocked` | Продакшн-гейт отвергает `ip global 32767` профиля Ported (допускает `350`); лаборатория сохраняет отказ |
-| Оригинальная KeeneticOS (KN-1010/KN-1012) в эмуляции | **NOT_TESTED** | — | Подтверждённого E2E нет |
+| Оригинальная KeeneticOS KN-1012, базовая готовность (5.1.10) | **PASS (локальные отчёты)** | [lab/kn1012/README.md](lab/kn1012/README.md), исторические KN1012-05A…13 | Отдельный KAS E2E и публичный CI — NOT_TESTED; не физическая приёмка |
+| Оригинальная KeeneticOS KN-1010 в эмуляции | **NOT_TESTED** | — | Подтверждённого E2E нет |
 | Аппаратное field acceptance (потеря питания, Wi-Fi, износ USB, switch offload, внешний NTP/DNS/VPN) | **NOT_TESTED** | `lab/PORTED-E2E.md` → «Acceptance still requiring separate evidence» | Требует физического железа |
 
 Вся лаборатория — часть `main` (слита через PR #1–#3). Контрольная матрица гейтов на
@@ -111,6 +143,10 @@ KAS_ROLLBACK, KAS_UNINSTALL` + дополнительные проверки). �
 (`native_remove_not_implemented`) и `KAS_TRANSACTION_GATE=BLOCKED` (`snapshot_gate_blocked`) —
 ожидаемые ограничения, агрегат честно BLOCKED. Прогон [39944171291](https://github.com/saymer-alt/router-emulator/actions/runs/39944171291)
 (PR #3) — те же статусы до интеграции.
+
+Отдельные локальные отчёты о совместимости KN-1012 с KeeneticOS 5.2.2 и их ограничения
+находятся в [docs/RE-KN1012-522.md](docs/RE-KN1012-522.md), [RE-KN1012-522A.md](docs/RE-KN1012-522A.md)
+и [RE-KN1012-522B.md](docs/RE-KN1012-522B.md); они не входят в эту публичную CI-матрицу.
 
 ## Быстрый запуск
 
@@ -180,9 +216,14 @@ WAN = `offline`, LAN = только loopback (`127.0.0.1`).
   [безопасное удаление `uninstall --remove` #179](https://github.com/saymer-alt/keenetic-auto-setup/issues/179)
   (снятие `KAS_UNINSTALL=BLOCKED` — работа в самом KAS), caller
   [PR #213](https://github.com/saymer-alt/keenetic-auto-setup/pull/213).
-- [keenetic-nvr](https://github.com/saymer-alt/keenetic-nvr) — **потенциальный потребитель:**
-  сценарии storage/retention и восстановления демонов после сбоев. Полный E2E KNVR в
-  лаборатории **не проводился** — подтверждений зелёным прогоном нет.
+- [keenetic-nvr](https://github.com/saymer-alt/keenetic-nvr) — **проверенный потребитель: 17/17 этапов PASS, 27.10.2026.**
+  Нативные установка, запись, watchdog, удаление/переустановка, TIME/CIRCULAR/HYBRID,
+  защита открытого MKV, RO/unmount/RW recovery и reset с настоящим Cron прошли
+  на Ported/Entware с отдельным реальным EXT4-образом и синтетическим RTSP.
+  [Успешный прогон](https://github.com/saymer-alt/router-emulator/actions/runs/40454496615) ·
+  [Стенд и границы проверки](lab/KNVR.md) ·
+  [Подробный протокол KNVR](https://github.com/saymer-alt/keenetic-nvr/blob/main/docs/testing/KNVR-EMULATOR-2026-10-27.md).
+  Физическая аппаратная приёмка, реальные камеры/Telegram и upgrade не заявляются.
 - [keenwhite](https://github.com/saymer-alt/keenwhite) — **потенциальный потребитель:**
   сценарии владения нативным DNS/firewall и персистентности. Полный E2E KeenWhite
   **не проводился** — результат KAS-гейтов не принимает эти проекты автоматически.
@@ -202,8 +243,9 @@ WAN = `offline`, LAN = только loopback (`127.0.0.1`).
 ## Происхождение и лицензии
 
 - Базовый эмулятор разработан upstream: [stavultras/router-emulator](https://github.com/stavultras/router-emulator)
-  (набор патчей QEMU v10.1.0 и инструменты). Текущая база `main` — **upstream 3.9**
-  (см. [VERSION](VERSION)); лабораторная обвязка `lab/` — часть `main` (слита PR #1–#3).
+  (набор патчей QEMU v10.1.0 и инструменты). Текущая база `main` — **upstream 4.1**
+  (`2687edeb`, синхронизация с релизом [v4.1](https://github.com/stavultras/router-emulator/releases/tag/v4.1);
+  см. [VERSION](VERSION)); лабораторная обвязка `lab/` — часть `main` (слита PR #1–#3).
   Исходная документация сохранена без изменений:
   [README.upstream.md](README.upstream.md) (English), [README.ru.md](README.ru.md) (Русский).
 - Этот форк добавляет экспериментальную лабораторную инфраструктуру и автоматизированные

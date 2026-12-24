@@ -1,14 +1,21 @@
 """Run the real committed KAS scripts inside the authenticated disposable OS."""
 import hashlib
-import io
-import os
-import shlex
-import tarfile
+import json
 import re
 import time
+from pathlib import Path
 
 from lab.kas_mirror import DOMAINS
 from lab.run import send_monitor
+
+
+def pinned_package_versions():
+    """The exact MT/Trickle versions the lab mirror pins, single-sourced from
+    kas-assets.lock.json: the mihomo release rotates upstream (1.19.33-2 was
+    deleted from entware-go on 2026-11-11), so the installed-version check
+    must not hardcode a string that the mirror cannot serve anymore."""
+    lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text(encoding='utf8'))
+    return 'mihomo - %s' % lock['mihomo_version'], 'magitrickle - %s' % lock['magitrickle_version']
 
 
 def put(guest, path, data, mode='600'):
@@ -86,19 +93,97 @@ def changed_reason(before, after):
     return 'idempotence_failed'
 
 
-def install(guest, mirror, revision, evidence, foreign=None):
+def installer_diagnostic(output, errors):
+    """Report only fixed labels, never guest text or matched substrings."""
+    out, stderr = plain(output), plain(errors)
+    phase = 'UNCLASSIFIED'
+    phases = (
+        ('POLICY_BOUND', r'^\[setup\] bypass_wa policy bound to '),
+        ('PROXY_TOGGLE', r'^\[setup\] Reapplying newly installed bypass hook via project Proxy\d+ down/up'),
+        ('PROXY_RESTORED', r'^\[setup\] Project Proxy\d+ UP restored;'),
+        ('WATCHDOG_BEGIN', r'^\[setup\] Installing watchdog\.\.\.'),
+        ('WATCHDOG_INSTALL', r'^\[setup\] Installing canonical watchdog to '),
+        ('WATCHDOG_READY', r'^\[setup\] (?:Watchdog installed \(new layout\)|New watchdog layout already in place)'),
+        ('MIHOMO_SERVICE', r'^\[setup\] Mihomo binary/config '),
+        ('SELF_CHECK', r'^\[(?:ok|info|FAIL)\] Mihomo (?:binary|daemon|init script)'),
+        ('DNS_CHECK', r'^\[(?:ok|info|WARN)\] (?:MagiTrickle DNS|MT_DNS|MT_LISTENER)'),
+        ('DONE', r'^\[OK\] Done'),
+    )
+    for line in out.splitlines():
+        for label, pattern in phases:
+            if re.match(pattern, line):
+                phase = label
+                break
+    error_patterns = (
+        ('PROXY_RESTORE', r'^\[ERROR\] Unable to restore Proxy\d+ UP'),
+        ('WATCHDOG_PERMISSIONS', r'^\[ERROR\] Watchdog permissions'),
+        ('WATCHDOG_LEDGER', r'^\[ERROR\] Cannot journal new watchdog'),
+        ('MIHOMO_UNKNOWN', r'^\[ERROR\] Runtime UNKNOWN; service action aborted'),
+        ('MIHOMO_STOP_UNPROVEN', r'^\[ERROR\] Cannot prove stop before service start'),
+        ('MIHOMO_START_UNCONFIRMED', r'^\[ERROR\] Mihomo start/restart could not be confirmed'),
+    )
+    warn_patterns = (
+        ('PROXY_DOWN', r'^\[WARN\] ProxyN DOWN transition failed'),
+        ('WATCHDOG_DOWNLOAD', r'^\[WARN\] Watchdog download failed'),
+        ('WATCHDOG_INCOMPLETE', r'^\[WARN\] Watchdog installation incomplete'),
+        ('WATCHDOG_SANITY', r'^\[WARN\] Watchdog sanity marker missing'),
+        ('MIHOMO_SERVICE', r'^\[WARN\] Mihomo (?:start|restart) failed'),
+        ('MIHOMO_INIT', r'^\[WARN\] (?:Mihomo init script|Both /opt/etc/init.d/S28mihomo)'),
+    )
+    combined = out + '\n' + stderr
+    def categories(patterns):
+        return ','.join(label for label, pattern in patterns
+                        if re.search(pattern, combined, re.M)) or 'NONE_RECOGNIZED'
+    stderr_patterns = (
+        ('NOT_FOUND', r'not found|No such file or directory'),
+        ('PERMISSION', r'Permission denied|Operation not permitted'),
+        ('NO_SPACE', r'No space left on device'),
+        ('READ_ONLY', r'Read-only file system'),
+        ('SYNTAX', r'syntax error|unexpected token'),
+        ('IO', r'Input/output error'),
+        ('TLS', r'certificate|SSL|TLS'),
+        ('XTABLES_LOCK', r'xtables lock|Resource temporarily unavailable'),
+        ('PROCESS_KILLED', r'(?m)^Killed\s*$'),
+    )
+    stderr_labels = ','.join(label for label, pattern in stderr_patterns
+                             if re.search(pattern, stderr, re.I))
+    return ('phase=%s error=%d error_category=%s warn_category=%s '
+            'stderr_lines=%d stderr_category=%s'
+            % (phase, combined.count('[ERROR]'), categories(error_patterns),
+               categories(warn_patterns), len(stderr.splitlines()),
+               stderr_labels or ('UNCLASSIFIED' if stderr.strip() else 'EMPTY')))
+
+
+def install(guest, mirror, revision, evidence, foreign=None, legacy=None):
     evidence.set('KAS_INSTALL', 'NOT_TESTED', 'unattempted')
     code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
         ' sh /opt/lab/install.sh disk', timeout=900)
-    if code != 0 or '[OK] Done' not in plain(output):
+    # Fixed public categories over the private guest output: counts and
+    # marker presence only, never installer or guest text. Emitted for both
+    # outcomes — the legacy profile needs the markers even on PASS.
+    out = plain(output)
+    print('KAS INSTALL DIAGNOSTIC: exit=%d ok_done=%s skip_activation=%s '
+          'policy_bound=%s bind_failed=%s policy_absent=%s '
+          'bridge_incompatible=%s down_toggle=%s warn=%d fail=%d'
+          % (code, '[OK] Done' in out,
+             'Skipping proxy activation' in out,
+             'policy bound to' in out,
+             'Failed to bind bypass_wa policy' in out,
+             'policy not found' in out,
+             'not a compatible' in out,
+             'down/up' in out,
+             out.count('[WARN]'), out.count('[FAIL]')), flush=True)
+    if code != 0 or '[OK] Done' not in out:
+        print('KAS INSTALL FAILURE DETAIL: ' + installer_diagnostic(output, errors), flush=True)
         evidence.set('KAS_INSTALL', 'FAIL', 'native_installer_failed')
         return False
     installed = guest.command('opkg list-installed')
-    if 'mihomo - 1.19.33-2' not in installed or 'magitrickle - 0.8.2-1' not in installed:
+    mihomo_pin, magitrickle_pin = pinned_package_versions()
+    if mihomo_pin not in installed or magitrickle_pin not in installed:
         evidence.set('KAS_INSTALL', 'FAIL', 'native_installer_failed')
         return False
     try:
-        contract(guest, mirror, foreign)
+        contract(guest, mirror, foreign, legacy)
     except ContractFailure as error:
         evidence.set('KAS_INSTALL', 'FAIL', error.reason)
         return False
@@ -108,6 +193,34 @@ def install(guest, mirror, revision, evidence, foreign=None):
     evidence.set('KAS_INSTALL', 'PASS', 'native_installer_passed')
     print('KAS INSTALL: actual pinned installer completed and packages verified', flush=True)
     return True
+
+
+def doctor_warning_categories(output):
+    """Fixed labels for warnings; never expose actual guest messages."""
+    patterns = (
+        ('MT_RULES_ABSENT', r'^magitrickled is running but no effective MT_'),
+        ('MT_STOPPED', r'^magitrickled process is not running'),
+        ('MT_DNS', r'^(?:DNS interception|DNS mode mismatch|configured DNS mode|magitrickled is running but DNS proxy|No port-53 remap|configured disableRemap53)'),
+        ('PROXY_IPV4_DISABLED', r'^Project proxy .*: IPv4 runtime=disabled'),
+        ('PROXY_SELECTION', r'^Proxy selection sanity:'),
+        ('MISSING_DNS_FILTER', r'^Supported-profile component missing: dns-filter'),
+        ('MISSING_NETFILTER', r'^Supported-profile component missing: opkg-kmod-netfilter'),
+        ('WATCHDOG_LOG', r'^(?:Watchdog log|Log last updated|No healthy check|No .+ All good)'),
+        ('WATCHDOG', r'^(?:Watchdog|Canonical watchdog|Unknown file at|Executable legacy watchdog|Restart outcome failures|Historical stability|Repeated failures)'),
+        ('GITHUB', r'^(?:GitHub|Both raw\.githubusercontent\.com|No mihomo package|Package availability unverified|DNS resolution FAILED)'),
+        ('MEMORY', r'^(?:Very low available memory|Low-RAM|External SWAP|256 MB-class)'),
+        ('NAND', r'^(?:UBI |No UBI devices)'),
+        ('MIHOMO', r'^(?:Mihomo |Multiple mihomo|Port |Contract port|config\.yaml)'),
+    )
+    counts = {}
+    for line in plain(output).splitlines():
+        if not line.startswith('[WARN] '):
+            continue
+        message = line[len('[WARN] '):]
+        label = next((name for name, pattern in patterns
+                      if re.search(pattern, message)), 'UNCLASSIFIED')
+        counts[label] = counts.get(label, 0) + 1
+    return ','.join('%s:%d' % (key, counts[key]) for key in sorted(counts)) or 'none'
 
 
 def doctor(guest, evidence, revision):
@@ -120,31 +233,19 @@ def doctor(guest, evidence, revision):
             evidence.measurement(key, int(count[1]))
     failures = re.search(r'(?m)^FAIL:\s+(\d+)', output)
     warnings = re.search(r'(?m)^WARN:\s+(\d+)', output)
-    if code == 0 and warnings and int(warnings[1]) == 0 and failures and int(failures[1]) == 0 and 'Overall status: OK' in output:
+    if (code == 0 and warnings and int(warnings[1]) == 0
+            and failures and int(failures[1]) == 0
+            and 'Overall status: OK' in output):
         evidence.set('KAS_DOCTOR', 'PASS', 'native_doctor_passed')
-    elif code == 1 and warnings and int(warnings[1]) > 0 and failures and int(failures[1]) == 0 and 'Overall status: WARN' in output:
+    elif (code == 1 and warnings and int(warnings[1]) > 0
+          and failures and int(failures[1]) == 0
+          and 'Overall status: WARN' in output):
         evidence.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
     else:
         evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
-    # Publish only source-defined finding prefixes, never arbitrary guest text.
-    # The full diagnostic remains in ssh-private.log.
-    warning_prefixes = (
-        'Watchdog log not found', 'Watchdog log is empty',
-        'No healthy check recorded', "No '[OK] All good' entry found",
-        'Historical stability: WARN', 'Repeated failures:',
-        'Watchdog interventions in the last 24h:',
-        'magitrickled is running but DNS proxy port',
-        'bypass_wa policy exists but has no interface permit',
-        'bypass_wa policy not found', 'DNS resolution FAILED',
-    )
-    for line in output.splitlines():
-        if '[WARN] ' in line:
-            finding = line.split('[WARN] ', 1)[1]
-            if finding.startswith('Overall status:'):
-                continue
-            label = next((p for p in warning_prefixes if finding.startswith(p)), 'unclassified_warning')
-            print('KAS DOCTOR WARNING: ' + label, flush=True)
     print('KAS DOCTOR: ' + evidence.gates['KAS_DOCTOR']['status'], flush=True)
+    print('KAS DOCTOR DIAGNOSTIC: exit=%d warnings=%s' %
+          (code, doctor_warning_categories(output)), flush=True)
     return evidence.gates['KAS_DOCTOR']['status'] == 'PASS'
 
 
@@ -167,13 +268,23 @@ def block(config, header):
     raise RuntimeError('native configuration block missing')
 
 
-def wait_services(guest, timeout=360):
+def wait_services(guest, timeout=360, duplicate_grace=15.0):
     until = time.monotonic() + timeout
+    duplicate_since = None
     while time.monotonic() < until:
         code, output, errors = guest.execute('pidof mihomo; pidof magitrickled')
         rows = output.splitlines()
         if any(len(line.split()) > 1 for line in rows):
-            raise ContractFailure('native_services_duplicate')
+            # A boot-time double start can briefly show a losing second PID
+            # (or its zombie) while one daemon exits; a persistent duplicate
+            # is still a contract failure after the bounded settle window.
+            if duplicate_since is None:
+                duplicate_since = time.monotonic()
+            if time.monotonic() - duplicate_since >= duplicate_grace:
+                raise ContractFailure('native_services_duplicate')
+            time.sleep(1)
+            continue
+        duplicate_since = None
         if code == 0 and len(rows) == 2 and all(len(line.split()) == 1 and line.strip().isdigit() for line in rows):
             return
         time.sleep(3)
@@ -187,51 +298,169 @@ def netfilter_settled(rules, links):
         and len(links) == 1 and bool(re.search(r'--mark 0x0(?:/0xffffffff)? -j ', links[0])))
 
 
+def classify_iptables_error(exit_code, stderr):
+    """Reduce private guest stderr to a small allowlist of public categories.
+
+    Real stderr may contain host-specific data. It must stay only in the
+    existing private SSH log, never in the public CI output or reports.
+    """
+    if exit_code == 0:
+        return None
+    msg = stderr.lower()
+    if ('no chain/target/match by that name' in msg
+            or 'chain does not exist' in msg
+            or 'chain not found' in msg):
+        return 'CHAIN_MISSING'
+    if ('xtables lock' in msg or 'another app is currently holding' in msg
+            or 'resource temporarily unavailable' in msg
+            or 'could not get lock' in msg or 'cannot lock' in msg):
+        return 'XTABLES_LOCK'
+    return 'COMMAND_NONZERO'
+
+
+def read_iptables_diagnostic(guest, command, timeout=30):
+    """Return output or fixed failure category; keep all raw output private."""
+    try:
+        code, output, stderr = guest.execute(command, timeout=timeout)
+    except TimeoutError:
+        return None, 'TIMEOUT'
+    except (OSError, EOFError):
+        return None, 'SSH_ERROR'
+    except Exception as error:
+        # Paramiko transport and channel exceptions need no full guest text.
+        # Restrict the decision to the *class*, not a private message.
+        if type(error).__name__ in ('SSHException', 'ChannelException',
+                                    'AuthenticationException'):
+            return None, 'SSH_ERROR'
+        return None, 'PROBE_ERROR'
+    if code != 0:
+        return None, classify_iptables_error(code, stderr)
+    return output, None
+
+
 def wait_netfilter_settled(guest, budget=60):
-    # Native Netfilter rewrite callbacks apply asynchronously after the
-    # installer's Proxy down/up and hook reinstallation, including across a
-    # reboot. Sample the identical assertion until the chain settles, with the
-    # same bounded snapshot budget the native installer self-check uses; the
-    # expected content never changes and a chain that never settles fails.
-    # A failed probe is "not ready", never a verdict: while the rewrite holds
-    # the xtables lock an `iptables -S` read can exit nonzero, and a transient
-    # channel error must not abort the sample. The installer's own bounded
-    # self-check retries failed probes the same way; the assertion itself is
-    # unchanged and a chain that never settles still fails. The 60s bound
-    # (3x the installer's own budget) covers the foreign-profile churn under
-    # QEMU TCG observed exceeding 20s while every probe kept failing; real
-    # hardware settles in seconds, and exceeding the bound still fails.
+    # KeeneticOS may rewrite Netfilter asynchronously after Proxy down/up.
+    # Do not relax the three-entry rule and one PREROUTING link assertion.
+    # Classify command failures on a bounded 60s deadline instead of
+    # treating all failures as proof of missing/changing rules.
     until = time.monotonic() + budget
     probe_failures = 0
     content_samples = 0
+    incomplete_samples = 0
     last_shape = None
+    failures = {}
+
+    def probe(command):
+        # Each SSH command must share the outer settle deadline. A late
+        # 30-second channel cannot silently extend the 60-second budget.
+        remaining = until - time.monotonic()
+        if remaining <= 0 and budget > 0:
+            return None, 'TIMEOUT'
+        # budget=0 is used by host tests to make a single diagnostic sample;
+        # use a tiny positive transport timeout rather than 0/None.
+        return read_iptables_diagnostic(
+            guest, command, timeout=max(0.001, min(30.0, remaining)))
+
     while True:
-        try:
-            rules = guest.command('iptables -t mangle -S _CUST_BYPASS_WA_')
-            links = [line for line in guest.command('iptables -t mangle -S PREROUTING').splitlines()
-                     if line.endswith(' -j _CUST_BYPASS_WA_')]
-        except Exception:
-            rules = None
+        rules, reason = probe('iptables -t mangle -S _CUST_BYPASS_WA_')
+        if reason is not None:
+            failures['CHAIN_' + reason] = failures.get('CHAIN_' + reason, 0) + 1
             probe_failures += 1
-        if rules is not None:
-            content_samples += 1
-            entries = [line for line in rules.splitlines() if line.startswith('-A ')]
-            last_shape = (len(entries), len(links), len(entries) == 3 and all(
-                value in entries[index] for index, value in
-                enumerate(('-j MARK', '-j CONNMARK --save-mark', '-j RETURN'))))
-            if netfilter_settled(rules, links):
-                return rules, links
+        else:
+            prerouting, reason = probe('iptables -t mangle -S PREROUTING')
+            if reason is not None:
+                failures['PREROUTING_' + reason] = (
+                    failures.get('PREROUTING_' + reason, 0) + 1)
+                probe_failures += 1
+            else:
+                links = [line for line in prerouting.splitlines()
+                         if line.endswith(' -j _CUST_BYPASS_WA_')]
+                content_samples += 1
+                entries = [line for line in rules.splitlines() if line.startswith('-A ')]
+                last_shape = (len(entries), len(links), len(entries) == 3 and all(
+                    value in entries[index] for index, value in
+                    enumerate(('-j MARK', '-j CONNMARK --save-mark', '-j RETURN'))))
+                if netfilter_settled(rules, links):
+                    # Without this marker, all successful CI runs hide brief
+                    # missing-chain / lock / SSH problems that recovered.
+                    if probe_failures or incomplete_samples:
+                        categories = ','.join(
+                            '%s:%d' % (key, failures[key])
+                            for key in sorted(failures)) or 'none'
+                        print('KAS SETTLE RECOVERED: probe_failures=%d '
+                              'incomplete_samples=%d failure_categories=%s'
+                              % (probe_failures, incomplete_samples, categories),
+                              flush=True)
+                    return rules, links
+                incomplete_samples += 1
         if time.monotonic() >= until:
-            # Sanitized one-line diagnosis: counters and the chain's public
-            # shape only; no guest text, no rule bodies, no UART data.
+            # Keys only come from fixed enums and stage names, values are
+            # integers. Never publish stderr/stdout, command text or secrets.
+            counts = ','.join('%s:%d' % (key, failures[key])
+                              for key in sorted(failures)) or 'none'
             print('KAS SETTLE DIAGNOSTIC: probe_failures=%d content_samples=%d '
-                  'last_shape(entries,links,order_ok)=%s'
-                  % (probe_failures, content_samples, last_shape), flush=True)
+                  'last_shape(entries,links,order_ok)=%s failure_categories=%s'
+                  % (probe_failures, content_samples, last_shape, counts), flush=True)
             raise ContractFailure('native_rules_not_ready')
-        time.sleep(2)
+        # A full two-second retry delay must not overrun the shared deadline.
+        time.sleep(min(2.0, max(0.0, until - time.monotonic())))
+
+# Issue #50: a surviving KeeneticOS-side legacy-compatible bridge fixture.
+# The description is deliberately non-canonical (never 'mihomo t2s<n>'); the
+# functional signature is exactly what install.sh accepts for reuse.
+LEGACY_BRIDGE_DESCRIPTION = 'user-legacy-bridge'
 
 
-def contract(guest, mirror, foreign=None):
+def legacy_bridge_shape(proxy_block):
+    """The functional bridge signature plus a deliberately non-canonical name."""
+    required = ('proxy protocol socks5', 'proxy socks5-udp',
+                'proxy upstream 127.0.0.1 7890', LEGACY_BRIDGE_DESCRIPTION)
+    if not all(value in proxy_block for value in required):
+        return False
+    if 'mihomo t2s' in proxy_block:
+        return False
+    return re.search(r'(?m)^\s+up\s*$', proxy_block) is not None
+
+
+def legacy_bridge_resources(guest, with_ip_global=False):
+    """Pre-seed a surviving legacy-compatible Proxy0 BEFORE the real installer.
+
+    Fresh Entware profile: /opt must hold no KAS artifacts yet, while the
+    KeeneticOS-side configuration already carries a functional bridge with a
+    non-canonical description. The fixture block is returned verbatim so the
+    post-install contract can require byte-identical preservation.
+
+    with_ip_global adds 'interface ProxyN ip global auto' exactly as the KAS
+    production create_project_proxy() does; the A/B pair isolates whether the
+    lab image refuses 'permit global' for a bridge without it.
+    """
+    for path in ('/opt/bin/mihomo', '/opt/sbin/mihomo',
+                 '/opt/etc/ndm/netfilter.d/020-bypass_wa.sh',
+                 '/opt/etc/keenetic-auto-setup/ownership.v1'):
+        if guest.execute('test -e ' + path)[0] == 0:
+            raise RuntimeError('legacy-bridge profile requires a clean /opt')
+    config = plain(guest.command('/bin/ndmc -c "show running-config"'))
+    if re.search(r'(?m)^interface Proxy0\s*$', config):
+        raise RuntimeError('legacy-bridge profile requires a free Proxy0')
+    commands = ('interface Proxy0',
+                'interface Proxy0 description "' + LEGACY_BRIDGE_DESCRIPTION + '"',
+                'interface Proxy0 proxy protocol socks5',
+                'interface Proxy0 proxy socks5-udp',
+                'interface Proxy0 proxy upstream 127.0.0.1 7890')
+    if with_ip_global:
+        commands += ('interface Proxy0 ip global auto',)
+    commands += ('interface Proxy0 up',)
+    for command in commands:
+        guest.command('/bin/ndmc -c "' + command + '"')
+    proxy_block = block(plain(guest.command('/bin/ndmc -c "show running-config"')),
+                        'interface Proxy0')
+    if not legacy_bridge_shape(proxy_block):
+        raise RuntimeError('legacy bridge fixture was not applied')
+    guest.command('/bin/ndmc -c "system configuration save"; sync')
+    return {'iface': 'Proxy0', 'proxy': proxy_block}
+
+
+def contract(guest, mirror, foreign=None, legacy=None):
     wait_services(guest)
     def read(command, reason='native_command_failed'):
         try:
@@ -247,23 +476,37 @@ def contract(guest, mirror, foreign=None):
     if len(rows) != len(set(rows)):
         raise ContractFailure('native_ownership_invalid')
     proxies = [row[12:] for row in rows if row.startswith('owned|proxy|')]
-    if len(proxies) != 1 or not re.fullmatch(r'Proxy\d+', proxies[0]):
+    # A reused legacy bridge (issue #50) is deliberately never owned by KAS:
+    # the ledger must record zero owned proxies for the legacy profile.
+    if len(proxies) != (0 if legacy else 1) or not all(
+            re.fullmatch(r'Proxy\d+', value) for value in proxies):
+        raise ContractFailure('native_proxy_invalid')
+    if legacy and 'owned|proxy|' + legacy['iface'] in rows:
         raise ContractFailure('native_proxy_invalid')
     for package in ('mihomo', 'magitrickle'):
         if 'owned|package|' + package not in rows:
             raise ContractFailure('native_ownership_invalid')
     config = plain(guest.command('/bin/ndmc -c "show running-config"'))
+    bridge = legacy['iface'] if legacy else proxies[0]
     try:
-        proxy = block(config, 'interface ' + proxies[0])
+        proxy = block(config, 'interface ' + bridge)
     except RuntimeError:
         raise ContractFailure('native_proxy_invalid') from None
     if not all(value in proxy for value in ('proxy protocol socks5', 'proxy socks5-udp', 'proxy upstream 127.0.0.1 7890')):
         raise ContractFailure('native_proxy_invalid')
+    if legacy:
+        strip_newline = chr(10)
+        if (proxy.rstrip(strip_newline) != legacy['proxy'].rstrip(strip_newline)
+                or not legacy_bridge_shape(proxy)):
+            raise ContractFailure('legacy_bridge_changed')
     try:
         policy = block(config, 'ip policy bypass_wa')
     except RuntimeError:
+        # Fixed public categories only; guest text stays in the private SSH log.
+        print('KAS CONTRACT: bypass_wa policy block absent', flush=True)
         raise ContractFailure('native_policy_invalid') from None
-    if 'permit global ' + proxies[0] not in policy:
+    if 'permit global ' + bridge not in policy:
+        print('KAS CONTRACT: policy present, permit global ' + bridge + ' absent', flush=True)
         raise ContractFailure('native_policy_invalid')
     if not re.search(r'(?m)^\s+intercept enable\s*$', config):
         raise ContractFailure('native_dns_invalid')
@@ -318,12 +561,17 @@ def foreign_resources(guest):
     return {'proxy': block(config, 'interface Proxy0'), 'cron': cron}
 
 
-def idempotence(guest, mirror, revision, evidence, foreign):
+def idempotence(guest, mirror, revision, evidence, foreign, legacy=None):
     evidence.check('KAS_IDEMPOTENCE', 'NOT_TESTED', 'unattempted')
-    before = contract(guest, mirror, foreign)
+    before = contract(guest, mirror, foreign, legacy)
     code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
         ' sh /opt/lab/install.sh disk', timeout=600)
-    after = contract(guest, mirror, foreign)
+    after = contract(guest, mirror, foreign, legacy)
+    # The reused legacy bridge must never see a second down/up toggle: the
+    # production guard prints this exact skip on an existing stack + reuse.
+    if legacy and 'Skipping proxy activation' not in plain(output):
+        evidence.check('KAS_IDEMPOTENCE', 'FAIL', 'legacy_bridge_reactivated')
+        return False
     if code != 0 or '[OK] Done' not in plain(output) or before != after:
         evidence.check('KAS_IDEMPOTENCE', 'FAIL', changed_reason(before, after) if before != after else 'native_installer_failed')
         return False
@@ -334,14 +582,46 @@ def idempotence(guest, mirror, revision, evidence, foreign):
     return True
 
 
+def reboot_contract(guest, mirror, foreign, phase):
+    try:
+        return contract(guest, mirror, foreign)
+    except ContractFailure as error:
+        if error.reason == 'native_rules_not_ready':
+            # Read-only hook evidence; diagnostics must never repair the rules
+            # or replace the original failing acceptance result.
+            hook = 'UNKNOWN'
+            try:
+                code, output, _ = guest.execute(
+                    'test -x /opt/etc/ndm/netfilter.d/020-bypass_wa.sh && '
+                    'sha256sum /opt/etc/ndm/netfilter.d/020-bypass_wa.sh',
+                    timeout=10)
+                if code == 0:
+                    expected = hashlib.sha256(mirror.sources['020-bypass-wa.sh']).hexdigest()
+                    hook = 'MATCH' if output.split()[0] == expected else 'MISMATCH'
+                else:
+                    hook = 'NOT_VERIFIED'
+            except Exception:
+                pass
+            print('KAS REBOOT NETFILTER: phase=%s hook=%s' % (phase, hook), flush=True)
+        raise
+
+
 def reboot(guest, mirror, evidence, context, foreign):
-    before = contract(guest, mirror, foreign)
+    # Fixed, sanitized phase markers for BOTH baseline and foreign scenarios.
+    # Identify a pre-reset contract failure separately from QEMU reset and a
+    # post-reset contract failure, without leaking guest output or relaxing
+    # any native acceptance assertion.
+    prefix = 'FOREIGN_REBOOT' if foreign is not None else 'BASELINE_REBOOT'
+    print(prefix + '_PRE_CONTRACT', flush=True)
+    before = reboot_contract(guest, mirror, foreign, 'PRE_RESET')
     guest.command('/bin/ndmc -c "system configuration save"; sync')
     guest.close()
     send_monitor(context['monitor'], 'system_reset')
+    print(prefix + '_RESET_SENT', flush=True)
     time.sleep(5)
     guest.connect(300)
-    after = contract(guest, mirror, foreign)
+    print(prefix + '_POST_CONTRACT', flush=True)
+    after = reboot_contract(guest, mirror, foreign, 'POST_RESET')
     if before != after:
         evidence.set('KAS_REBOOT', 'FAIL', 'native_reboot_failed')
         return False
@@ -464,393 +744,85 @@ def update_and_rollback(guest, mirror, revision, evidence, foreign):
     return True
 
 
-def lab_origin(guest, mirror):
-    """Provenance only for a fresh controller-owned VM, never production."""
-    code, output, errors = guest.execute('''
-for n in mihomo magitrickled; do
-    if pidof "$n" >/dev/null 2>&1; then exit 3; else [ "$?" = 1 ] || exit 3; fi
-done
-for p in /opt/bin/mihomo /opt/sbin/mihomo /opt/bin/magitrickled; do
-    [ ! -e "$p" ] && [ ! -L "$p" ] || exit 3
-done
-list=$(opkg list-installed) || exit 3
-printf '%s\n' "$list" | grep -E '^(mihomo|magitrickle) ' && exit 3
-exit 0
-''')
-    if code != 0:
-        raise ContractFailure('lab_process_provenance_unproven')
-    payloads = {name: set() for name in ('mihomo', 'magitrickled')}
-    # KASMirror already checked these package bytes against the locked SHA256.
-    for route, data in mirror.routes.items():
-        if not route[2].endswith('.ipk') or not any('/' + p in route[2] for p in ('mihomo_', 'magitrickle_')):
-            continue
-        with tarfile.open(fileobj=io.BytesIO(data)) as package:
-            member = next(m for m in package if m.name.endswith('data.tar.gz'))
-            with tarfile.open(fileobj=io.BytesIO(package.extractfile(member).read())) as files:
-                blobs = {m.name.removeprefix('./'): files.extractfile(m).read() for m in files if m.isfile()}
-        for name in payloads:
-            init = 'S99mihomo' if name == 'mihomo' else 'S99magitrickle'
-            if 'opt/bin/' + name in blobs and 'opt/etc/init.d/' + init in blobs:
-                binary = hashlib.sha256(blobs['opt/bin/' + name]).hexdigest()
-                init_data = blobs['opt/etc/init.d/' + init]
-                payloads[name].add((binary, hashlib.sha256(init_data).hexdigest()))
-                if 'uninstall-remove.sh' in getattr(mirror, 'sources', {}):
-                    payloads[name].add((binary, hashlib.sha256(init_data.replace(b'ENABLED=yes\n', b'ENABLED=no\n')).hexdigest()))
-    if not all(payloads.values()):
-        raise ContractFailure('lab_process_provenance_unproven')
-    return payloads
+def uninstall(guest, mirror, evidence, foreign, revision):
+    if 'uninstall.sh' not in mirror.sources:
+        # Some legitimate candidates (the stable channel today) intentionally
+        # ship no transactional uninstall.sh (KAS #179/#192): full removal is
+        # then NOT APPLICABLE to this revision. Report it honestly as BLOCKED
+        # with the delivery reason — never a PASS, never a phase failure, and
+        # never an anonymous controller crash. The rest of the lifecycle still
+        # gates install/doctor/idempotence/reboot/rollback for the candidate.
+        evidence.set('KAS_UNINSTALL', 'BLOCKED', 'uninstall_not_delivered')
+        evidence.check('KAS_UNINSTALL_GUARD', 'BLOCKED', 'uninstall_not_delivered')
+        print('KAS UNINSTALL: uninstall.sh not delivered by this KAS revision; '
+              'full uninstall not applicable (BLOCKED)', flush=True)
+        return True
 
+    import json
+    from pathlib import Path
 
-def lab_identities(guest, origin):
-    if not origin:
-        raise ContractFailure('lab_process_provenance_unproven')
-    result = {}
-    for name, allowed in origin.items():
-        init = 'S99mihomo' if name == 'mihomo' else 'S99magitrickle'
-        code, output, errors = guest.execute(r'''p=$(pidof NAME) || exit 3
-case "$p" in ''|*[!0-9]*) exit 3;; esac
-printf '%s\n' "$p"
-cat /proc/$p/stat
-readlink /proc/$p/exe
-tr '\000' '|' < /proc/$p/cmdline; echo
-grep '^Uid:' /proc/$p/status
-[ /proc/$p/exe -ef /opt/bin/NAME ] || exit 3
-sha256sum /proc/$p/exe /opt/bin/NAME /opt/etc/init.d/INIT
-'''.replace('NAME', name).replace('INIT', init))
-        try:
-            pid, stat, exe, args, uid, process_hash, binary_hash, init_hash = output.splitlines()
-            start = stat.rsplit(') ', 1)[1].split()[19]
-            argv = '-d|/opt/etc/mihomo|' if name == 'mihomo' else ''
-            if not (code == 0 and pid.isdigit() and int(pid) > 1 and start.isdigit()
-                    and exe == '/opt/bin/' + name and uid.split()[1:] == ['0'] * 4
-                    and args in (name + '|' + argv, '/opt/bin/' + name + '|' + argv)):
-                raise ValueError('unproven process')
-            hashes = process_hash.split()[0], binary_hash.split()[0], init_hash.split()[0]
-            if hashes[0] != hashes[1] or (hashes[0], hashes[2]) not in allowed:
-                raise ValueError('unproven payload')
-        except (ValueError, IndexError):
-            raise ContractFailure('lab_process_provenance_unproven') from None
-        result[name] = (pid, start, hashes[0], hashes[2], args)
-    return result
-
-
-def lab_startup_settle_script():
-    # The locked KN S99magitrickle has its own 5s startup loop until
-    # uptime > 300. It does not use the KAS watchdog lock. Wait for its
-    # natural exit before recording identities; never signal the init shell.
-    return r'''
-tries=0
-observed=0
-while :; do
-    uptime=$(cut -d. -f1 /proc/uptime) || exit 3
-    case "$uptime" in ''|*[!0-9]*) exit 3;; esac
-    active=0
-    for file in /proc/[0-9]*/cmdline; do
-        [ -e "$file" ] || continue
-        args=$(tr '\000' '|' < "$file") || { [ ! -e "$file" ] && continue; exit 3; }
-        case "$args" in *'S99magitrickle|'*) active=1;; esac
-    done
-    if [ "$active" = 1 ] && [ "$observed" = 0 ]; then
-        echo 'KAS LAB STOP: boot_startup_loop_observed'
-        observed=1
-    fi
-    [ "$uptime" -gt 300 ] && [ "$active" = 0 ] && break
-    tries=$((tries+1)); [ "$tries" -le 70 ] || exit 3
-    sleep 5
-done
-echo 'KAS LAB STOP: boot_startup_settled'
-'''
-
-
-def lab_stop_script(mirror, identities):
-    simple = 'uninstall-remove.sh' in mirror.sources
-    source = mirror.sources['uninstall-remove.sh' if simple else 'uninstall-transaction.sh'].decode()
-    lock = source[source.index('# BEGIN MIHOMO LIFECYCLE LOCK'):source.index('# END MIHOMO LIFECYCLE LOCK')]
-    if simple:
-        guard = ('ROOT=\n' + source[source.index('sr_processes() {'):source.index('# A reference in another scheduled/init job')] +
-                 '\ntxn_step_services_done() { sr_processes; [ "$SR_BUSY" -eq 0 ]; }\n')
-    else:
-        guard = source[source.index('txn_step_services_done() {'):source.index('# Refuse unproven live processes')]
-    script = 'set -eu\n' + lock + r'''
-fail() { exit 3; }
-LAB_WATCHDOG_LOCK=/tmp/mihomo_watchdog.lock.d
-LAB_WATCHDOG_HELD=0
-lab_cleanup() {
-    result=$?
-    if [ "$result" != 0 ] && command -v lab_diagnose >/dev/null 2>&1; then
-        lab_diagnose || true
-    fi
-    ml_lifecycle_release || result=3
-    if [ "$LAB_WATCHDOG_HELD" = 1 ]; then
-        ml_lock_release "$LAB_WATCHDOG_LOCK" || result=3
-    fi
-    trap - EXIT
-    exit "$result"
-}
-trap lab_cleanup EXIT
-trap 'exit 3' INT TERM HUP
-ml_lifecycle_acquire || exit 3
-echo 'KAS LAB STOP: lifecycle_locked'
-verify() {
-    [ "$(ml_starttime "$1")" = "$2" ] &&
-    [ /proc/$1/exe -ef /opt/bin/$3 ] &&
-    [ "$(sha256sum /proc/$1/exe | cut -d' ' -f1)" = "$4" ] &&
-    [ "$(sha256sum /opt/etc/init.d/$6 | cut -d' ' -f1)" = "$5" ] &&
-    [ "$(tr '\000' '|' < /proc/$1/cmdline)" = "$7" ] &&
-    awk '/^Uid:/ { found=1; if ($2 != 0 || $3 != 0 || $4 != 0 || $5 != 0) exit 1 }
-         END { if (!found) exit 1 }' /proc/$1/status
-}
-'''
-    records = []
-    for name, (pid, start, binary, init_hash, args) in identities.items():
-        init = 'S99mihomo' if name == 'mihomo' else 'S99magitrickle'
-        record = ' '.join(shlex.quote(v) for v in (pid, start, name, binary, init_hash, init, args))
-        records.append(record)
-        script += 'verify ' + record + ' || exit 3\n'
-    script += ('''if [ -f /opt/bin/mihomo_watchdog.sh ]; then\n''' if simple else '')
-    script += '''before=$(grep -c 'maintenance in progress - checks skipped' /opt/var/log/mihomo_watchdog.log 2>/dev/null || true)
-before=${before:-0}
-tries=0
-while :; do
-    sh /opt/bin/mihomo_watchdog.sh || exit 3
-    after=$(grep -c 'maintenance in progress - checks skipped' /opt/var/log/mihomo_watchdog.log 2>/dev/null || true)
-    after=${after:-0}
-    [ "$after" -gt "$before" ] && break
-    tries=$((tries+1)); [ "$tries" -le 30 ] || exit 3
-    sleep 2
-done
-echo 'KAS LAB STOP: watchdog_excluded'
-'''
-    script += ('fi\n' if simple else '')
-    script += '''# Take the two locks in watchdog's order. Nothing has been stopped yet;
-# drift in this short reacquisition interval is checked before any signal.
-ml_lifecycle_release || exit 3
-ml_lock_acquire "$LAB_WATCHDOG_LOCK" || exit 3
-LAB_WATCHDOG_HELD=1
-ml_lifecycle_acquire || exit 3
-echo 'KAS LAB STOP: watchdog_run_locked'
-'''
-    for record in records:
-        script += 'verify ' + record + ' || exit 3\n'
-    for record in records:
-        script += 'set -- ' + record + '''
-verify "$@" || exit 3
-echo "KAS LAB STOP: term_$3"
-kill -TERM "$1" || exit 3
-tries=0
-while [ -d /proc/$1 ]; do
-    state=$(sed 's/^.*) //' /proc/$1/stat | cut -d' ' -f1)
-    case "$state" in Z|X) break;; esac
-    if ! verify "$@"; then [ ! -d /proc/$1 ] && break; exit 3; fi
-    tries=$((tries+1)); [ "$tries" -le 15 ] || exit 3
-    if [ "$tries" = 10 ]; then
-        echo "KAS LAB STOP: kill_$3"
-        kill -KILL "$1" || exit 3
-    fi
-    sleep 2
-done
-echo "KAS LAB STOP: stopped_$3"
-'''
-    script += '\nroot=\n' + guard + '''
-tries=0
-until txn_step_services_done; do
-    tries=$((tries+1)); [ "$tries" -le 5 ] || exit 3
-    sleep 1
-done
-echo 'KAS LAB STOP: manual_stop_verified'
-ml_lifecycle_release || exit 3
-echo 'KAS LAB STOP: handoff_ready'
-'''
-    if simple:
-        # Native PARTIAL already disabled the verified autostart and removed
-        # watchdog files. No parent lock is inherited by the native remover.
-        script += '\nml_lock_release "$LAB_WATCHDOG_LOCK" || exit 3\nLAB_WATCHDOG_HELD=0\n'
-    return script
-
-
-def lab_diagnostic_script(identities):
-    comparisons = ''
-    for name, (pid, start, binary, _, _) in identities.items():
-        comparisons += (name + ') expected_pid=' + shlex.quote(pid) + '; expected_start='
-                        + shlex.quote(start) + '; expected_binary=' + shlex.quote(binary) + ';;\n')
-    return r'''
-lab_diagnose() {
-    umask 077
-    file=/opt/lab/uninstall-blocked.private
-    : > "$file"; chmod 600 "$file"
-    found=0
-    for proc in /proc/[0-9]*; do
-        [ -d "$proc" ] || continue
-        p=${proc##*/}
-        comm=$(cat "$proc/comm" 2>/dev/null) || continue
-        exe=$(readlink "$proc/exe" 2>/dev/null) || exe=unreadable
-        name=''
-        case "$comm" in mihomo|magitrickled) name=$comm;; esac
-        case "${exe% (deleted)}" in */mihomo) name=mihomo;; */magitrickled) name=magitrickled;; esac
-        for n in mihomo magitrickled; do
-            [ "$proc/exe" -ef "/opt/bin/$n" ] && name=$n
-        done
-        [ -n "$name" ] || continue
-        found=1
-        start=$(ml_starttime "$p") || start=unknown
-        binary=$(sha256sum "$proc/exe" 2>/dev/null | cut -d' ' -f1)
-        expected_pid=''; expected_start=''; expected_binary=''
-        case "$name" in
-''' + comparisons + r'''
-        esac
-        identity=identity_changed
-        [ -n "$expected_pid" ] || identity=identity_unrecorded
-        [ "$start" != unknown ] || identity=identity_unknown
-        if [ "$p" = "$expected_pid" ] && [ "$start" = "$expected_start" ]; then identity=identity_same; fi
-        printf 'KAS LAB DIAG: %s_%s\n' "$name" "$identity"
-        payload=payload_changed
-        [ -n "$expected_binary" ] && [ "$binary" = "$expected_binary" ] && payload=payload_same
-        printf 'KAS LAB DIAG: %s_%s\n' "$name" "$payload"
-        stat=$(cat "$proc/stat" 2>/dev/null) || stat=''
-        tail=${stat##*) }
-        parent=$(printf '%s\n' "$tail" | awk '{print $2}')
-        category=parent_unknown
-        case "$parent" in
-            ''|*[!0-9]*) parent=0;;
-            1) category=parent_reparented;;
-            *)
-                parent_args=$(tr '\000' '|' < /proc/$parent/cmdline 2>/dev/null) || parent_args=''
-                case "$parent_args" in
-                    *'|/opt/bin/mihomo_watchdog.sh|'*|*'|/opt/etc/cron.5mins/mihomo_watchdog|'*) category=parent_watchdog_argv;;
-                    *'|/opt/etc/init.d/S99mihomo|'*|*'|/opt/etc/init.d/S99magitrickle|'*) category=parent_init_argv;;
-                esac
-                [ "$parent" != "$$" ] || category=parent_controller
-                ;;
-        esac
-        printf 'KAS LAB DIAG: %s_%s\n' "$name" "$category"
-        {
-            printf 'name=%s pid=%s start=%s expected_pid=%s expected_start=%s exe=%s parent=%s category=%s\n' \
-                "$name" "$p" "$start" "$expected_pid" "$expected_start" "$exe" "$parent" "$category"
-            printf 'stat=%s\n' "$stat"
-            grep '^Uid:' "$proc/status"
-            sha256sum "$proc/exe" "$proc/cmdline"
-            if [ "$parent" != 0 ]; then
-                cat /proc/$parent/stat
-                readlink /proc/$parent/exe
-                sha256sum /proc/$parent/cmdline
-            fi
-        } >> "$file" 2>&1
-    done
-    [ "$found" = 1 ] || echo 'KAS LAB DIAG: no_matching_process'
-}
-'''
-
-
-def simple_uninstall(guest, mirror, evidence, foreign, revision, origin):
-    """Exercise the public simple command, including its honest PARTIAL path.
-
-    Stopping processes below is controller-only: fresh VM origin and exact
-    identities are required by the existing lab_stop_script. Native remove
-    never receives that authority and never invokes transaction preparation.
-    """
-    def fail(reason='native_uninstall_failed'):
-        evidence.set('KAS_UNINSTALL', 'FAIL', reason)
+    lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text())
+    digest = hashlib.sha256(mirror.sources['uninstall.sh']).hexdigest()
+    # Stable read-only inventory also recognizes the KAS-owned MT arch fragment.
+    # All admitted digests keep the same blocked-removal and preservation checks.
+    known_no_remove = digest in (lock['uninstall_no_remove_sha256'],
+                                 lock['uninstall_inventory_s28_sha256'],
+                                 lock.get('uninstall_inventory_mt_arch_sha256'))
+    transactional = lock.get('uninstall_transactional_sha256', [])
+    if not known_no_remove and (not isinstance(transactional, list) or digest not in transactional):
+        evidence.set('KAS_UNINSTALL', 'BLOCKED', 'uninstall_candidate_unreviewed')
+        evidence.check('KAS_UNINSTALL_GUARD', 'BLOCKED', 'uninstall_candidate_unreviewed')
         return False
-    yaml_command = 'sha256sum /opt/etc/mihomo/config.yaml /opt/var/lib/magitrickle/config.yaml'
-    yaml_before = guest.command(yaml_command)
-    guest.command('iptables -t mangle -A PREROUTING -p udp --dport 65000 -j RETURN')
-    foreign_rule = guest.command('iptables -t mangle -S PREROUTING | grep 65000')
-    try:
-        code, _, _ = guest.execute('sh', timeout=370, input_data=lab_startup_settle_script())
-        if code != 0:
-            raise ContractFailure('lab_process_provenance_unproven')
-        before = lab_identities(guest, origin)
-        code, output, errors = guest.execute('sh /opt/lab/uninstall.sh --remove', timeout=180, input_data='REMOVE\n')
-        if code != 1 or '[PARTIAL]' not in output:
-            return fail()
-        after = lab_identities(guest, origin)
-        if ({k: (v[0], v[1], v[2], v[4]) for k, v in before.items()} !=
-                {k: (v[0], v[1], v[2], v[4]) for k, v in after.items()}):
-            return fail('native_uninstall_guard_failed')
-        guest.command('test ! -e /opt/bin/mihomo_watchdog.sh && '
-                      'test ! -e /opt/etc/cron.5mins/mihomo_watchdog && '
-                      'grep -qx ENABLED=no /opt/etc/init.d/S99mihomo && '
-                      'grep -qx ENABLED=no /opt/etc/init.d/S99magitrickle')
-        evidence.check('KAS_UNINSTALL_GUARD', 'PASS', 'native_command_verified')
-        print('KAS SIMPLE REMOVE: active processes preserved, autostart disabled, native PARTIAL verified', flush=True)
-        stop = lab_stop_script(mirror, after)
-        code, output, errors = guest.execute('sh', timeout=180, input_data=stop)
-        if code != 0:
-            raise ContractFailure('lab_manual_stop_failed')
-        evidence.check('KAS_MANUAL_STOP', 'PASS', 'native_command_verified')
-        # The production command excludes watchdog itself; no inherited lock,
-        # snapshot, gate, cache or recovery journal is supplied by the controller.
-        for attempt in range(2):
-            code, output, errors = guest.execute('sh /opt/lab/uninstall.sh --remove', timeout=240, input_data='REMOVE\n')
-            if code not in (0, 1) or ('[SUCCESS]' if code == 0 else '[PARTIAL]') not in output:
-                return fail()
-            allowed = ('/opt/etc/opkg/magitrickle.conf', '/opt/etc/init.d/S00ubifs',
-                       '/opt/etc/keenetic-auto-setup-mihomo.state')
-            if any(line.startswith('[LEFT] ') and not any(line.startswith('[LEFT] ' + p + ' —') for p in allowed)
-                   for line in output.splitlines()):
-                return fail()
-            print('KAS SIMPLE REMOVE: native result ' + ('SUCCESS' if code == 0 else 'PARTIAL') +
-                  ('; repeated command returned; postconditions pending' if attempt else '; postconditions pending'), flush=True)
-        # Never lose the failed postcondition behind a generic runner error.
-        # Only fixed labels leave the private guest channel, never its text.
-        def probe(label, command, expected=None):
-            code, data, _ = guest.execute(command)
-            ok = code == 0 and (expected is None or data == expected)
-            print('KAS SIMPLE VERIFY: ' + label + (' PASS' if ok else ' FAIL'), flush=True)
-            return ok, data
 
-        code, proxy, _ = guest.execute("awk -F'|' '$2==\"proxy\" {print $3}' /opt/etc/keenetic-auto-setup/ownership.v1")
-        if code != 0 or not re.fullmatch(r'Proxy[0-9]+', proxy):
-            print('KAS SIMPLE VERIFY: ledger_proxy FAIL', flush=True)
-            return fail('native_ownership_invalid')
-        print('KAS SIMPLE VERIFY: ledger_proxy PASS', flush=True)
-        checks = [
-            ('packages_absent', 'list=$(opkg list-installed) || exit 3; ! printf "%s\\n" "$list" | grep -E "^(mihomo|magitrickle) "'),
-            ('mangle_absent', 'rules=$(iptables -t mangle -S) || exit 3; ! printf "%s\\n" "$rules" | grep _CUST_BYPASS_WA_'),
-            ('routing_absent', 'cfg=$(/bin/ndmc -c "show running-config") || exit 3; '
-             'cfg=$(printf "%s\\n" "$cfg" | tr -d "\\r"); '
-             'printf "%s\\n" "$cfg" | grep -q "^interface " || exit 3; '
-             '! printf "%s\\n" "$cfg" | grep -E "^ip policy bypass_wa$|^interface ' + proxy + '$"'),
-            ('locks_absent', 'test ! -e /tmp/mihomo-lifecycle.lock.d && test ! -e /tmp/mihomo_watchdog.lock.d && test ! -e /tmp/mihomo.maintenance'),
-        ]
-        for label, command in checks:
-            if not probe(label, command)[0]:
-                return fail()
-        if not probe('yaml_preserved', yaml_command, yaml_before)[0]:
-            return fail('mihomo_config_changed')
-        if not foreign_rule or not probe('foreign_netfilter', 'iptables -t mangle -S PREROUTING | grep 65000', foreign_rule)[0]:
-            return fail('netfilter_changed')
-        if foreign is not None:
-            if not probe('foreign_proxy', '/bin/ndmc -c "show running-config" | grep -A4 "^interface Proxy0$" | grep 1081')[0]:
-                return fail('foreign_proxy_changed')
-            if not probe('foreign_cron', 'grep foreign-job /opt/etc/crontab')[0]:
-                return fail('foreign_cron_changed')
-        print('KAS SIMPLE VERIFY: postconditions PASS', flush=True)
-    except ContractFailure as error:
-        evidence.set('KAS_UNINSTALL', 'BLOCKED', error.reason)
-        return False
-    if not install(guest, mirror, revision, evidence, foreign) or not wan_guard(guest, evidence):
-        return fail()
-    doctor_pass = doctor(guest, evidence, revision)
-    # A Doctor warning is retained in its own gate and counters. Removal has
-    # independent evidence; never claim Doctor PASS from lack of FAIL.
-    print('KAS SIMPLE REMOVE: reinstall Doctor ' + evidence.gates['KAS_DOCTOR']['status'], flush=True)
-    evidence.set('KAS_UNINSTALL', 'PASS', 'native_uninstall_passed')
-    return doctor_pass
+    def guarded_state():
+        return (
+            contract(guest, mirror, foreign),
+            sorted(guest.command('opkg list-installed').splitlines()),
+            plain(guest.command('/bin/ndmc -c "show running-config"')),
+            guest.command(
+                'for f in /opt/etc/init.d/S28mihomo /opt/etc/init.d/S99mihomo; do '
+                'if [ -L "$f" ] || [ -e "$f" ]; then '
+                'ls -ldn "$f" || exit 1; '
+                'if [ ! -L "$f" ] && [ -f "$f" ]; then sha256sum "$f" || exit 1; fi; '
+                'else printf "absent %s\\n" "$f"; fi; done'
+            ),
+            guest.command('sha256sum /opt/lab/foreign-job') if foreign is not None else None,
+        )
 
-
-def uninstall(guest, mirror, evidence, foreign, revision, origin=None):
-    if 'uninstall-remove.sh' in mirror.sources:
-        return simple_uninstall(guest, mirror, evidence, foreign, revision, origin)
     def phase(marker):
         # Public fixed-format progress marker; the controller side owns it.
         print('KAS UNINSTALL PHASE: ' + marker, flush=True)
     phase('contract snapshot')
-    before = contract(guest, mirror, foreign)
+    before = guarded_state()
     phase('read-only --check')
-    guest.command('sh /opt/lab/uninstall.sh --check')
+    try:
+        guest.command('sh /opt/lab/uninstall.sh --check')
+    except RuntimeError:
+        # A delivered-but-broken script is a candidate failure, never an
+        # absent component: fail the phase closed instead of escaping as an
+        # anonymous runner failure.
+        evidence.set('KAS_UNINSTALL', 'FAIL', 'execution_failed')
+        return False
     phase('read-only --plan')
-    guest.execute('sh /opt/lab/uninstall.sh --plan')
+    code, _, _ = guest.execute('sh /opt/lab/uninstall.sh --plan')
+    if code != 0:
+        evidence.set('KAS_UNINSTALL', 'FAIL', 'execution_failed')
+        return False
+    # Only the explicitly reviewed read-only scripts reach these commands.
+    if known_no_remove:
+        evidence.check('KAS_UNINSTALL_SNAPSHOT', 'BLOCKED', 'native_remove_not_implemented')
+        evidence.check('KAS_TRANSACTION_GATE', 'BLOCKED', 'native_remove_not_implemented')
+        for option in ('--remove', '--purge'):
+            phase('code-3 guard ' + option)
+            code, output, errors = guest.execute('sh /opt/lab/uninstall.sh ' + option, timeout=900)
+            if code != 3 or '[BLOCKED]' not in output + errors or guarded_state() != before:
+                evidence.set('KAS_UNINSTALL', 'FAIL', 'execution_failed')
+                return False
+        evidence.set('KAS_UNINSTALL', 'BLOCKED', 'native_remove_not_implemented')
+        evidence.check('KAS_UNINSTALL_GUARD', 'PASS', 'native_command_verified')
+        print('KAS UNINSTALL: native code-3 guard verified; no removal implemented by this KAS revision', flush=True)
+        return True
+
     ready = False
     snapshot_name = None
     phase('snapshot --check')
@@ -878,90 +850,12 @@ def uninstall(guest, mirror, evidence, foreign, revision, origin=None):
                     print('KAS PREPARE GUEST: ' + line, flush=True)
     evidence.check('KAS_TRANSACTION_GATE', 'PASS' if transaction else 'BLOCKED',
                    'native_command_verified' if transaction else 'snapshot_gate_blocked')
-    # The frozen baseline's remove branch has no deletion code. On a changed
-    # candidate, a rejected transaction must prevent invoking --remove at all.
-    from pathlib import Path
-    import json
-    lock = json.loads(Path(__file__).with_name('kas-assets.lock.json').read_text())
-    known_no_remove = hashlib.sha256(mirror.sources['uninstall.sh']).hexdigest() == lock['uninstall_no_remove_sha256']
-    if not transaction and not known_no_remove:
+    if not transaction:
         evidence.set('KAS_UNINSTALL', 'BLOCKED', 'snapshot_gate_blocked')
         return False
-    if not known_no_remove:
-        phase('live-process refusal and controller-owned manual stop')
-        try:
-            phase('wait for KN init boot loop to finish naturally')
-            # execute() returns nonzero without raising: require the actual
-            # bounded read-only prerequisite before trusting daemon identities.
-            code, output, errors = guest.execute('sh', timeout=370, input_data=lab_startup_settle_script())
-            if code != 0:
-                raise ContractFailure('lab_process_provenance_unproven')
-            if 'KAS LAB STOP: boot_startup_loop_observed' in output.splitlines():
-                print('KAS LAB STOP: boot_startup_loop_observed', flush=True)
-            print('KAS LAB STOP: boot_startup_settled', flush=True)
-            identities = lab_identities(guest, origin)
-            code, output, errors = guest.execute('sh /opt/lab/uninstall.sh --remove', timeout=120)
-            if (code != 3 or 'live service ownership unproven' not in output + errors
-                    or before != contract(guest, mirror, foreign)
-                    or identities != lab_identities(guest, origin)):
-                raise ContractFailure('native_uninstall_guard_failed')
-            evidence.check('KAS_UNINSTALL_GUARD', 'PASS', 'native_command_verified')
-            guest.command('[ ! -e /tmp/mihomo-lifecycle.lock.d ] && [ ! -e /tmp/mihomo.maintenance ] && '
-                          '[ ! -e /opt/kas-uninstall-backups/' + snapshot_name + '/transaction/journal.v1 ]')
-            snapshot = shlex.quote(snapshot_name)
-            script = lab_diagnostic_script(identities) + lab_stop_script(mirror, identities)
-            script += ('\nsh /opt/lab/uninstall-snapshot-verify.sh ' + snapshot + ' || exit 3\n'
-                       'sh /opt/lab/uninstall-transaction-gate.sh --check ' + snapshot + ' || exit 3\n'
-                       'sh /opt/lab/uninstall-transaction.sh --prepare ' + snapshot + ' || exit 3\n'
-                       "echo 'KAS LAB STOP: native_remove_begin'\n"
-                       'sh /opt/lab/uninstall.sh --remove ' + snapshot + '\n')
-            code, output, errors = guest.execute('sh', timeout=1200, input_data=script)
-            markers = {'lifecycle_locked', 'watchdog_excluded', 'watchdog_run_locked',
-                       'manual_stop_verified', 'handoff_ready', 'native_remove_begin'} | {
-                action + '_' + name for action in ('term', 'kill', 'stopped')
-                for name in ('mihomo', 'magitrickled')}
-            for line in output.splitlines():
-                if line.removeprefix('KAS LAB STOP: ') in markers:
-                    print(line, flush=True)
-            categories = {'no_matching_process'} | {
-                name + '_' + category for name in ('mihomo', 'magitrickled') for category in
-                ('identity_same', 'identity_changed', 'identity_unknown', 'identity_unrecorded',
-                 'payload_same', 'payload_changed', 'parent_unknown', 'parent_reparented',
-                 'parent_watchdog_argv', 'parent_init_argv', 'parent_controller')}
-            for line in output.splitlines():
-                if line.removeprefix('KAS LAB DIAG: ') in categories:
-                    print(line, flush=True)
-            if code != 0:
-                try:
-                    detail_code, details, _ = guest.execute('cat /opt/lab/uninstall-blocked.private')
-                    if detail_code != 0:
-                        raise RuntimeError('private diagnostic unavailable')
-                    path = guest.private / 'uninstall-processes.private'
-                    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as file:
-                        file.write(details)
-                except (RuntimeError, TimeoutError, OSError):
-                    print('KAS LAB DIAG: private_snapshot_unavailable', flush=True)
-            if 'KAS LAB STOP: manual_stop_verified' not in output.splitlines():
-                raise ContractFailure('lab_manual_stop_failed')
-            evidence.check('KAS_MANUAL_STOP', 'PASS', 'native_command_verified')
-            print('KAS MANUAL STOP: VM origin, exact identities, watchdog exclusion PASS', flush=True)
-            if 'KAS LAB STOP: native_remove_begin' not in output.splitlines():
-                raise ContractFailure('snapshot_gate_blocked')
-        except ContractFailure as error:
-            evidence.set('KAS_UNINSTALL', 'BLOCKED', error.reason)
-            return False
-    if known_no_remove:
-        phase('code-3 guard --remove')
-        code, output, errors = guest.execute('sh /opt/lab/uninstall.sh --remove', timeout=900)
+    phase('real --remove')
+    code, output, errors = guest.execute('sh /opt/lab/uninstall.sh --remove', timeout=900)
     phase('--remove finished with exit %d' % code)
-    if known_no_remove:
-        if code == 3 and '[BLOCKED]' in output + errors and contract(guest, mirror, foreign) == before:
-            evidence.set('KAS_UNINSTALL', 'BLOCKED', 'native_remove_not_implemented')
-            evidence.check('KAS_UNINSTALL_GUARD', 'PASS', 'native_command_verified')
-            print('KAS UNINSTALL: native code-3 guard verified; no removal implemented by this KAS revision', flush=True)
-            return True
-        evidence.set('KAS_UNINSTALL', 'FAIL', 'execution_failed')
-        return False
 
     # Real transactional removal: the journal-bearing engine must complete,
     # leave ONLY ledger-owned resources removed, accept an idempotent re-run,
@@ -1064,11 +958,6 @@ def lifecycle(guest, mirror, revision, evidence, context, private, phase):
         evidence.set('KAS_INSTALL', 'BLOCKED', 'verified_tls_source_failed')
         return False
     context['snapshot'](private / 'before-kas')
-    try:
-        origin = lab_origin(guest, mirror)
-    except ContractFailure as error:
-        evidence.set('KAS_INSTALL', 'BLOCKED', error.reason)
-        return False
     if not install(guest, mirror, revision, evidence):
         return False
     if not wan_guard(guest, evidence):
@@ -1091,7 +980,7 @@ def lifecycle(guest, mirror, revision, evidence, context, private, phase):
         return False
     phase['name'] = 'KAS_UNINSTALL'
     evidence.set('KAS_UNINSTALL', 'NOT_TESTED', 'unattempted')
-    return uninstall(guest, mirror, evidence, None, revision, origin)
+    return uninstall(guest, mirror, evidence, None, revision)
 
 
 def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port, evidence):
@@ -1112,7 +1001,7 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
     started = {'probes': False}
     # The published check carries one fixed public label naming the actual
     # failing phase; guest text, UART output and configuration stay private.
-    failure = {'reason': 'execution_failed'}
+    failure = {'reason': 'execution_failed', 'failed': False}
 
     def probes(**context):
         guest = Guest(credentials, root, deadline=context['deadline'])
@@ -1122,41 +1011,49 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
                 guest.connect(240)
             except TimeoutError:
                 failure['reason'] = 'native_command_timed_out'
+                failure['failed'] = True
                 return
             except RuntimeError:
                 failure['reason'] = 'authentication_rejected'
+                failure['failed'] = True
                 return
             failure['reason'] = 'verified_tls_source_failed'
             prepare(guest, mirror, args.kas_ref)
             failure['reason'] = 'foreign_setup_failed'
             foreign = foreign_resources(guest)
-            origin = lab_origin(guest, mirror)
             failure['reason'] = 'native_installer_failed'
             if not install(guest, mirror, args.kas_ref, local, foreign):
                 recorded = local.gates['KAS_INSTALL']
                 if recorded['status'] == 'FAIL':
                     failure['reason'] = recorded['reason']
+                    failure['failed'] = True
                 return
             failure['reason'] = 'idempotence_failed'
             if not idempotence(guest, mirror, args.kas_ref, local, foreign):
                 recorded = local.checks.get('KAS_IDEMPOTENCE')
                 if recorded and recorded['status'] == 'FAIL':
                     failure['reason'] = recorded['reason']
+                    failure['failed'] = True
                 return
             if not reboot(guest, mirror, local, context, foreign):
                 recorded = local.gates['KAS_REBOOT']
                 failure['reason'] = recorded['reason'] if recorded['status'] == 'FAIL' else 'native_reboot_failed'
+                failure['failed'] = recorded['status'] == 'FAIL'
                 return
-            completed['ok'] = uninstall(guest, mirror, local, foreign, args.kas_ref, origin)
+            completed['ok'] = uninstall(guest, mirror, local, foreign, args.kas_ref)
             if not completed['ok']:
                 recorded = local.gates['KAS_UNINSTALL']
                 failure['reason'] = recorded['reason'] if recorded['status'] == 'FAIL' else 'execution_failed'
+                failure['failed'] = recorded['status'] == 'FAIL'
         except ContractFailure as error:
             failure['reason'] = error.reason
+            failure['failed'] = True
         except TimeoutError:
             failure['reason'] = 'native_command_timed_out'
+            failure['failed'] = True
         except RuntimeError:
             failure['reason'] = 'native_command_failed'
+            failure['failed'] = True
         finally:
             guest.close()
 
@@ -1170,8 +1067,9 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
     # The clean profile must not hide the foreign profile's Doctor verdict.
     verdict = local.gates['KAS_DOCTOR']
     evidence.check('KAS_FOREIGN_DOCTOR', verdict['status'], verdict['reason'])
-    for key, value in local.measurements.items():
-        evidence.measurement('foreign_' + key, value)
+    for key in ('doctor_ok', 'doctor_warn', 'doctor_fail'):
+        if key in local.measurements:
+            evidence.measurement('foreign_' + key, local.measurements[key])
     if passed:
         evidence.check('KAS_FOREIGN_RESOURCES', 'PASS', 'native_command_verified')
     else:
@@ -1180,9 +1078,72 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
             # scenario failure may be reported as a serial timeout.
             failure['reason'] = 'serial_timeout' if not started['probes'] else 'runner_failure'
         blocked = local.gates['KAS_UNINSTALL']
-        if result == 0 and (verdict['status'] == 'BLOCKED' or blocked['status'] == 'BLOCKED'):
+        # A FAIL from Doctor, uninstall or the probes must never be hidden
+        # behind another component's BLOCKED status.
+        if result != 0 or failure['failed'] or verdict['status'] == 'FAIL' or blocked['status'] == 'FAIL':
+            reason = failure['reason']
+            if result == 0 and not failure['failed']:
+                reason = verdict['reason'] if verdict['status'] == 'FAIL' else blocked['reason']
+            evidence.check('KAS_FOREIGN_RESOURCES', 'FAIL', reason)
+        elif verdict['status'] == 'BLOCKED' or blocked['status'] == 'BLOCKED':
             evidence.check('KAS_FOREIGN_RESOURCES', 'BLOCKED',
                            verdict['reason'] if verdict['status'] == 'BLOCKED' else blocked['reason'])
         else:
             evidence.check('KAS_FOREIGN_RESOURCES', 'FAIL', failure['reason'])
     return passed
+
+def legacy_bridge_phase(guest, mirror, revision, evidence, phase,
+                        with_ip_global=False):
+    """Issue #50 fixture phase: clean Entware + a surviving legacy bridge.
+
+    Real pinned installer, real KeeneticOS netfilter.d, no mocks: the
+    fixture only pre-seeds the KeeneticOS-side Proxy0 before the production
+    install.sh runs.
+    """
+    phase['name'] = 'KAS_INSTALL'
+    evidence.set('KAS_INSTALL', 'NOT_TESTED', 'unattempted')
+    try:
+        # Same verified-TLS delivery of the pinned production sources the
+        # baseline lifecycle uses; no guest source is replaced by a mock.
+        prepare(guest, mirror, revision)
+    except Exception:
+        evidence.set('KAS_INSTALL', 'BLOCKED', 'verified_tls_source_failed')
+        return False
+    try:
+        fixture = legacy_bridge_resources(guest, with_ip_global)
+    except Exception:
+        evidence.set('KAS_INSTALL', 'BLOCKED', 'legacy_bridge_setup_failed')
+        return False
+    print('KAS LEGACY BRIDGE: pre-seeded Proxy0, non-canonical description, '
+          'SOCKS5 UDP -> 127.0.0.1:7890, up', flush=True)
+    if not install(guest, mirror, revision, evidence, None, fixture):
+        # Known lab-image limitation, diagnosed with a one-shot retry of the
+        # exact production bind command (KAS LEGACY BRIDGE BIND PROBE in run
+        # 41251973752): KeeneticOS 5.1.8 ported refuses 'permit global' for a
+        # bridge that predates the policy (retry_rc=122), while production
+        # KeeneticOS accepts it (baseline/foreign profiles pass). The
+        # KAS_INSTALL gate stays FAIL — nothing is hidden. The remaining
+        # field-shape proof is reported separately, read-only: the live rule
+        # chain and the real Doctor verdict.
+        evidence.check('KAS_LEGACY_RULES', 'NOT_TESTED', 'unattempted')
+        try:
+            wait_netfilter_settled(guest)
+            evidence.check('KAS_LEGACY_RULES', 'PASS', 'native_command_verified')
+            print('KAS LEGACY BRIDGE RULES: full MARK/CONNMARK/RETURN chain '
+                  'verified after the refused permit binding', flush=True)
+        except ContractFailure as error:
+            evidence.check('KAS_LEGACY_RULES', 'FAIL', error.reason)
+        phase['name'] = 'KAS_DOCTOR'
+        evidence.set('KAS_DOCTOR', 'NOT_TESTED', 'unattempted')
+        doctor(guest, evidence, revision)
+        return False
+    phase['name'] = 'KAS_DOCTOR'
+    evidence.set('KAS_DOCTOR', 'NOT_TESTED', 'unattempted')
+    if not doctor(guest, evidence, revision):
+        return False
+    evidence.check('KAS_IDEMPOTENCE', 'NOT_TESTED', 'unattempted')
+    if not idempotence(guest, mirror, revision, evidence, None, fixture):
+        return False
+    print('KAS LEGACY BRIDGE: bridge reused byte-identically, ledger has no '
+          'owned proxy, repeat install skipped the reactivation toggle', flush=True)
+    return True

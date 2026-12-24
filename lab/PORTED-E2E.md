@@ -1,9 +1,9 @@
 # WR3000P Ported laboratory
 
-This branch starts at `e38cf0ce0c15ba0ccdf9976e5b16e268956e6d0a`.
-It uses the Router Emulator 3.8 wrapper/presets, compatible KeenBOOT KB-41 and
+The lab uses the Router Emulator 4.1 release assets and the current checkout's
+wrapper/preset, compatible KeenBOOT KB-41 and
 the unchanged Ported 5.1.8 FIT, all checked by SHA256. E3 requires the minimal
-FE IRQ fix in patch 0059, built on pinned QEMU v10.1.0 commit
+FE IRQ fix in patch 0064 (renumbered after upstream patch-number collisions), built on pinned QEMU v10.1.0 commit
 `f8b2f64e2336a28bf0d50b6ef8a7d8c013e9bcf3` plus this repository's patch series.
 Only AArch64 is built; CI caches it by the exact patch-series hash.
 
@@ -73,7 +73,7 @@ frames reaching the virtual LAN, while native `show ip arp` stayed empty.
 
 A disposable MMIO experiment changing only FE_INT_GRP to `0x21021000` immediately
 restored the native SSH banner. This diagnosis is not an E3 acceptance run.
-Patch 0059 compares only nibbles for modeled interrupt sources. It preserves
+The FE IRQ patch compares only nibbles for modeled interrupt sources. It preserves
 the separate newer SDK layout `0x210ffff2`; the exact production C helper is
 compiled and tested for reset, mainline, Keenetic and SDK values.
 
@@ -198,6 +198,48 @@ a typed contract violation (`foreign_proxy_changed`, `foreign_cron_changed`,
 reasons), or `runner_failure` for a controller defect. Guest text, UART output
 and configuration stay private in every label.
 
+## kas-update stage: the unified updater transaction (Stage 2B)
+
+`stage=kas-update` proves the real `kas-update.sh --apply` transaction before
+any physical-router attempt. After the ordinary install at the pinned KAS
+commit, the guest downloads `kas-update.sh` itself over the verified TLS
+mirror (digest-checked against the pinned blob) and runs the same scenarios
+an operator would, delegating every mutation to the committed
+`update-watchdog.sh`. The historical v1.8.6 watchdog body enters the lab as
+a SHA256-pinned fixture (`63d99cf5…`) served at its real
+raw.githubusercontent.com path through the same CA-verified transport.
+
+Ten checks publish under fixed labels: `KAS_UPDATE_RELEASE_UPGRADE`
+(v1.8.6 body → channel body; `--check` exit 1 with a recognized baseline,
+`--apply` exit 0, `apply verified`, canonical equals the channel digest,
+755, wrapper and crontab intact), `KAS_UPDATE_NOOP` (no-op leaves the
+ls -lidn identity unchanged), `KAS_UPDATE_IDEMPOTENT` (repeat applies run no
+second updater download), `KAS_UPDATE_NETFAIL_REFUSAL` (an unresolvable
+channel ref: `--check` 2/UNKNOWN, `--apply` 1, files byte-identical),
+`KAS_UPDATE_MODIFIED_REFUSAL` (a marker-keeping local edit is UNRECOGNIZED;
+`--apply --yes` refuses, the modified body is preserved, then restored),
+`KAS_UPDATE_FOREIGN_CRON_REVIEW` (an unknown full watchdog at the cron path:
+REVIEW REQUIRED, refusal, wrapper and crontab preserved, then restored),
+`KAS_UPDATE_COMMIT_FAILURE` (an injected unreadable crontab: the kas-update
+front end itself refuses before any transaction - `--check` 2/REVIEW,
+`--apply` 1 - and the delegated transactional updater driven directly under
+the same fault exits 1 after its own atomic binary commit with the old file
+already replaced; recovery via kas-update completes), `KAS_UPDATE_BUSY_REFUSAL` (a
+live foreign lifecycle-lock owner: refusal, no state change),
+`KAS_UPDATE_INERTNESS` (config.yaml digest, opkg package list, service
+counts, bypass rule count, ownership ledger and wrapper digest unchanged
+across the whole stage) and `KAS_UPDATE_EXITCODES` (the observed guest exit
+codes must equal the published table exactly).
+
+A PASS asserts the measured guest state — digests, permissions, identity
+lines and exit codes — never the presence of a log substring alone. The
+stage gate is `KAS_UPDATE_E2E`; the aggregate stays BLOCKED because the
+unrelated lifecycle gates are not attempted by this stage. TERM/SIGKILL and
+power-loss between the binary commit and the transaction end are NOT TESTED
+here: the ordinary watchdog updater commits each managed file individually
+and has no post-commit rollback; that contract remains with the host
+regression suite. Physical routers are never touched by this stage.
+
 ## GitHub execution and owner operation
 
 The workflow runs on laboratory changes and `workflow_dispatch`, and exposes
@@ -237,82 +279,6 @@ accept those projects automatically.
 
 No schedule is enabled. No changes to real routers, networks, VPS, main/stable,
 tags, releases or automatic merges are part of this laboratory.
-
-## Foreign-profile Doctor warning: local reproduction and evidence limits
-
-The safe-remove acceptance uses a controller-executed manual prerequisite,
-without changing production KAS process attribution. Before the initial install,
-`lab_origin()` requires no daemon/package/canonical executable in the disposable
-VM and records expected executable/init SHA256 pairs from locked IPK payloads.
-All subsequent launchers are the pinned installer, its init/watchdog and the
-controller's reset. This closed-world provenance is essential: matching PID,
-inode or argv on an arbitrary router never authorizes this laboratory helper.
-
-With services running, the native `--remove` must return the ownership BLOCKED
-message, preserve the contract and PID/starttime identities, and create no
-journal/maintenance marker. Before recording identities, the controller waits
-read-only for uptime > 300 and absence of the KN init shell (bounded to 350s).
-The locked KN `S99magitrickle` starts its own background `startup_loop` below
-that uptime, checking every 5s and restarting absent MagiTrickle independently
-of KAS watchdog locks. Waiting for its natural exit avoids stopping a daemon
-while that boot launcher is still active; no init shell is signalled or changed.
-An unknown or persistent init process blocks at the deadline. The controller then revalidates both processes,
-takes the existing KAS lifecycle lock, runs the real watchdog to prove its
-maintenance skip, and addresses only those PID/starttime identities. TERM and
-bounded KILL recheck inode, payload/init hashes and argv; uncertainty blocks.
-After the real watchdog skip, the controller releases lifecycle while processes
-still run, takes the existing watchdog per-run lock, and reacquires lifecycle
-without waiting. Both identities are rechecked before the first signal. After
-absence is proved, only lifecycle is released: the SAME guest shell retains
-watchdog per-run ownership across snapshot/gate/cache and the child native
-`--remove`. The child takes its own lifecycle lock; EXIT cleanup releases the
-parent's remaining lock on success and abort. No lock ownership is transferred,
-no stale lock is stolen, and a busy acquisition blocks instead of waiting in a
-cycle. A concurrent non-watchdog process is still caught by native KAS guards.
-Completed removal also requires both lock directories and the maintenance
-marker to be absent, alongside the completed journal and preserved rollback cache.
-
-On unexpected refusal, the parent captures process identity/parent information
-before releasing its watchdog lock. Public output contains only allowlisted
-daemon, identity-change, payload-match and observed-parent categories. Parent
-argv matches are observations, not proof of the original launcher; reparented
-processes remain unattributed. No discovered process is signalled by diagnostics.
-PID/starttime/executable/parent data and cmdline hashes are saved mode 0600 in
-guest `/opt/lab/uninstall-blocked.private` and host `uninstall-processes.private`.
-Raw argv is never collected. These files follow the existing private-dir cleanup
-policy and are never uploaded plaintext to public artifacts; public categories
-are retained in the Actions log. A complete-scenario retry is never automatic.
-
-After reinstall, the real `wan_guard()` probes run before Doctor, generating only
-genuine offline-WAN history. No healthy heartbeat is fabricated. A remaining
-Doctor WARN is still BLOCKED with foreign counters retained. `KAS_MANUAL_STOP`
-records the separate laboratory prerequisite. Manual dispatch accepts an explicit
-full `kas_ref`; both source commits are checked and retained in `gates.json`.
-
-At KAS `891c336cf389c34b5c2b504a2bc67979ba8d287a`, `install.sh` touches
-`/opt/var/log/mihomo_watchdog.log`. After fresh tmpfs or before the first
-scheduled watchdog run it can be empty. The clean lifecycle invokes
-`wan_guard()` before Doctor; the foreign lifecycle does not. The production
-Doctor history section reports `Watchdog log is empty`, WARN=1, FAIL=0 and
-exit 1 for that state. A missing log similarly warns. This is a reproducible
-cause, not proof of the warning in historical run 40184425498: that run's
-private SSH log was deleted and its public artifact omitted foreign counters.
-
-Local reproduction from the KAS checkout, without guests or network:
-
-```sh
-python3 tests/maintenance-regression.py
-```
-
-`doctor_fresh_history()` executes the actual Doctor history section and summary
-on missing, empty and recent WAN-outage-only logs under dash and BusyBox ash.
-It preserves WARN for missing/empty history. A WAN-outage-only log exercises
-the existing informational path; the test does not fabricate a healthy run.
-`lab.test_lifecycle` separately verifies that post-reinstall WARN returns false,
-stays BLOCKED and never prints `Doctor passed`. `KAS_FOREIGN_DOCTOR` and
-`foreign_doctor_*` counters retain the foreign result in public gate evidence.
-No cron timing change, fabricated watchdog log or relaxed Doctor criterion is
-an acceptable way to turn this warning into PASS.
 
 References: [native password command](https://storage.googleapis.com/docs.help.keenetic.com/cli/4.3/en/cli_manual_kn-3610.pdf),
 [official Entware USB installation](https://support.keenetic.com/titan/kn-1812/en/20980-installing-the-entware-repository-on-a-usb-drive.html).
