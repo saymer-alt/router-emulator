@@ -20,6 +20,16 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(evidence.gates['KAS_DOCTOR']['status'], 'PASS')
         self.assertEqual(evidence.checks['KAS_INSTALL_INTERRUPTION']['status'], 'FAIL')
 
+    def test_foreign_doctor_not_tested_check_becomes_failure_on_controller_error(self):
+        evidence = Evidence()
+        evidence.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+        evidence.check('KAS_FOREIGN_DOCTOR', 'NOT_TESTED', 'unattempted')
+        phase_failure(evidence, 'KAS_UNINSTALL')
+        self.assertEqual(evidence.checks['KAS_FOREIGN_DOCTOR'],
+                         {'status': 'FAIL', 'reason': 'runner_failure'})
+        self.assertEqual(evidence.gates['KAS_UNINSTALL'],
+                         {'status': 'FAIL', 'reason': 'runner_failure'})
+
     def test_login_requires_password_prompt_and_actual_version_response(self):
         steps = login_steps()
         user = next(i for i, s in enumerate(steps) if s.get('credential') == 'username')

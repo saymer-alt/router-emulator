@@ -76,6 +76,92 @@ class LifecycleDataTests(unittest.TestCase):
         self.assertEqual(doctor_warning_categories(output),
                          'MT_RULES_ABSENT:1,PROXY_IPV4_DISABLED:1,UNCLASSIFIED:2')
 
+    def test_doctor_requires_full_pass(self):
+        from lab.kas_lifecycle import doctor
+        from lab.gates import Evidence
+        for code, warnings, failures, overall, expected in (
+                (0, 0, 0, 'OK', 'PASS'), (1, 1, 0, 'WARN', 'BLOCKED'),
+                (2, 0, 1, 'FAIL', 'FAIL'), (1, 0, 0, 'missing', 'FAIL'),
+                (0, 1, 0, 'OK', 'FAIL'), (0, 0, 0, 'WARN', 'FAIL')):
+            class Guest:
+                def execute(self, *args, **kwargs):
+                    return code, ('[WARN] private-router-data\nOK: 35\nWARN: %d\nFAIL: %d\nOverall status: %s'
+                                  % (warnings, failures, overall)), ''
+            evidence = Evidence()
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                result = doctor(Guest(), evidence, 'a' * 40)
+            self.assertEqual(result, expected == 'PASS')
+            self.assertEqual(evidence.gates['KAS_DOCTOR']['status'], expected)
+            self.assertEqual(evidence.measurements.get('doctor_ok'), 35)
+            self.assertEqual(evidence.measurements.get('doctor_warn'), warnings)
+            self.assertEqual(evidence.measurements.get('doctor_fail'), failures)
+            self.assertNotIn('private-router-data', stream.getvalue())
+            # Persisting a clean PASS beside a foreign BLOCKED cannot turn green.
+            evidence.check('KAS_FOREIGN_DOCTOR', expected, evidence.gates['KAS_DOCTOR']['reason'])
+            for gate in evidence.gates:
+                evidence.set(gate, 'PASS', 'native_command_verified')
+            with tempfile.TemporaryDirectory() as temp:
+                evidence.write(temp)
+                self.assertEqual(json.loads((Path(temp) / 'gates.json').read_text())['outcome'], expected)
+
+    def test_teardown_rejects_leftover_lock_or_maintenance(self):
+        from lab.kas_lifecycle import removal_teardown_clean
+
+        class Guest:
+            stale = False
+
+            def execute(self, command):
+                if command.startswith('test ! -e /tmp/'):
+                    return int(self.stale), '', ''
+                if command.startswith('grep -m1 owned-proxy'):
+                    return 0, 'owned-proxy Proxy1', ''
+                if ('intercept enable' in command or command.startswith(
+                        ('tail -n 1', 'cat /opt/kas-uninstall-backups/'))):
+                    return 0, 'fixture present', ''
+                return 1, '', ''
+
+        guest = Guest()
+        self.assertTrue(removal_teardown_clean(guest, None))
+        guest.stale = True
+        self.assertFalse(removal_teardown_clean(guest, None))
+
+    def test_teardown_detects_each_leftover_lock_individually(self):
+        from lab.kas_lifecycle import removal_teardown_clean
+
+        class Guest:
+            command = ''
+
+            def execute(self, command):
+                if command.startswith('test ! -e /tmp/'):
+                    return (1 if self.command and self.command in command else 0), '', ''
+                if command.startswith('grep -m1 owned-proxy'):
+                    return 0, 'owned-proxy Proxy1', ''
+                if ('intercept enable' in command or command.startswith(
+                        ('tail -n 1', 'cat /opt/kas-uninstall-backups/'))):
+                    return 0, 'fixture present', ''
+                return 1, '', ''
+
+        guest = Guest()
+        for path in ('/tmp/mihomo-lifecycle.lock.d', '/tmp/mihomo_watchdog.lock.d',
+                     '/tmp/mihomo.maintenance'):
+            with self.subTest(path=path):
+                guest.command = path
+                self.assertFalse(removal_teardown_clean(guest, None))
+        guest.command = ''
+        self.assertTrue(removal_teardown_clean(guest, None))
+
+    def test_foreign_doctor_measurements_are_public_allowlisted(self):
+        from lab.gates import Evidence
+        evidence = Evidence()
+        for name in ('foreign_doctor_ok', 'foreign_doctor_warn', 'foreign_doctor_fail'):
+            evidence.measurement(name, 1)
+        self.assertEqual(evidence.measurements['foreign_doctor_warn'], 1)
+        with self.assertRaises(ValueError):
+            evidence.measurement('foreign_doctor_private', 1)
+        with self.assertRaises(ValueError):
+            evidence.measurement('foreign_doctor_warn', '1')
+
     def test_contract_failures_carry_only_public_labels(self):
         with self.assertRaises(ValueError):
             ContractFailure('private UART detail')
@@ -504,6 +590,329 @@ class UninstallPhaseTests(unittest.TestCase):
                                          guard_commands[:1] if change_state else guard_commands)
                         self.assertFalse(any('uninstall-snapshot' in command
                                              for command in guest.commands + guest.executes))
+
+    def _transactional_guest(self):
+        guest = _UninstallGuest(execute_plan={
+            'sh /opt/lab/uninstall-snapshot.sh --check': (0, '', ''),
+            'sh /opt/lab/uninstall-snapshot.sh --create': (
+                0, 'snapshot created: /opt/kas-uninstall-backups/test', ''),
+            'sh /opt/lab/uninstall-snapshot-verify.sh test': (0, '', ''),
+            'sh /opt/lab/uninstall-transaction-gate.sh --check test': (0, '', ''),
+            'sh /opt/lab/uninstall-transaction.sh --prepare test': (0, '', ''),
+        })
+        return guest
+
+    def _run_transactional_uninstall(self, guest, doctor_result, wan_guard_result=True):
+        import lab.kas_lifecycle as lifecycle
+        from lab.gates import Evidence
+        from unittest import mock
+        evidence = Evidence()
+        mirror = type('Mirror', (), {'sources': {
+            'install.sh': b'#!/bin/sh\n', 'uninstall.sh': b'synthetic transactional'}})()
+        stream = io.StringIO()
+        removals = []
+        check, plan = 'sh /opt/lab/uninstall.sh --check', 'sh /opt/lab/uninstall.sh --plan'
+        remove = 'sh /opt/lab/uninstall.sh --remove'
+        guest.execute_plan.update({
+            plan: (0, '', ''),
+            remove: (0, '[PASS] KAS removal transaction complete\n', ''),
+        })
+        original_execute = guest.execute
+
+        def execute(text, timeout=30, input_data=None, on_stdout=None):
+            if text == remove:
+                removals.append(text)
+                if len(removals) == 2:
+                    return 0, 'already fully removed\n', ''
+            return original_execute(text, timeout=timeout, input_data=input_data,
+                                    on_stdout=on_stdout)
+
+        guest.execute = execute
+
+        def warning_doctor(guest_arg, evidence_arg, revision):
+            if doctor_result == 'BLOCKED':
+                evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+                evidence_arg.measurement('doctor_warn', 1)
+            else:
+                evidence_arg.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
+            return False
+
+        real_loads = json.loads
+
+        def loads(text):
+            data = real_loads(text)
+            if isinstance(data, dict) and 'uninstall_no_remove_sha256' in data:
+                data = dict(data, uninstall_no_remove_sha256='f' * 64,
+                            uninstall_inventory_s28_sha256='e' * 64,
+                            uninstall_inventory_mt_arch_sha256='d' * 64,
+                            uninstall_transactional_sha256=['c' * 64])
+            return data
+
+        with mock.patch.object(lifecycle, 'contract', return_value={}), \
+             mock.patch.object(lifecycle.hashlib, 'sha256') as sha256, \
+             mock.patch.object(lifecycle, 'removal_teardown_clean', return_value=True), \
+             mock.patch.object(lifecycle, 'install', return_value=True), \
+             mock.patch.object(lifecycle, 'wan_guard', return_value=wan_guard_result), \
+             mock.patch.object(lifecycle, 'doctor', side_effect=warning_doctor) as doctor_mock, \
+             mock.patch('json.loads', side_effect=loads), \
+             redirect_stdout(stream):
+            sha256.return_value.hexdigest.return_value = 'c' * 64
+            result = lifecycle.uninstall(guest, mirror, evidence, None, 'f' * 40)
+        return result, evidence, stream.getvalue(), doctor_mock, removals
+
+    def test_post_reinstall_doctor_warning_keeps_blocked_verdict(self):
+        guest = self._transactional_guest()
+        result, evidence, out, doctor_mock, removals = self._run_transactional_uninstall(guest, 'BLOCKED')
+        self.assertFalse(result)
+        doctor_mock.assert_called_once()
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertEqual(evidence.gates['KAS_UNINSTALL'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertEqual(evidence.measurements['doctor_warn'], 1)
+        self.assertIn('removal and reinstall completed; Doctor BLOCKED', out)
+        self.assertNotIn('clean reinstall and Doctor passed', out)
+        self.assertEqual(len(removals), 2)
+
+    def test_post_reinstall_doctor_failure_is_not_hidden(self):
+        guest = self._transactional_guest()
+        result, evidence, out, doctor_mock, _ = self._run_transactional_uninstall(guest, 'FAIL')
+        self.assertFalse(result)
+        self.assertEqual(evidence.gates['KAS_UNINSTALL'],
+                         {'status': 'FAIL', 'reason': 'native_doctor_failed'})
+        self.assertNotIn('clean reinstall and Doctor passed', out)
+
+    def test_post_reinstall_wan_guard_blocks_before_doctor(self):
+        guest = self._transactional_guest()
+        result, evidence, out, doctor_mock, _ = self._run_transactional_uninstall(
+            guest, 'BLOCKED', wan_guard_result=False)
+        self.assertFalse(result)
+        doctor_mock.assert_not_called()
+        self.assertEqual(evidence.gates['KAS_UNINSTALL'],
+                         {'status': 'BLOCKED', 'reason': 'execution_failed'})
+        self.assertNotIn('clean reinstall and Doctor passed', out)
+
+    def test_foreign_profile_fail_not_masked_by_blocked(self):
+        import lab.kas_lifecycle as lifecycle
+        import sys
+        from lab.gates import Evidence
+        from types import SimpleNamespace
+        from unittest import mock
+
+        cases = (
+            ('doctor_fail_uninstall_blocked', 'FAIL', 'native_doctor_failed',
+             'BLOCKED', 'doctor_warning', 0, 'FAIL', 'native_doctor_failed'),
+            ('doctor_blocked_uninstall_fail', 'BLOCKED', 'doctor_warning',
+             'FAIL', 'native_uninstall_failed', 0, 'FAIL', 'native_uninstall_failed'),
+            ('doctor_fail_uninstall_fail', 'FAIL', 'native_doctor_failed',
+             'FAIL', 'native_uninstall_failed', 0, 'FAIL', 'native_uninstall_failed'),
+            ('doctor_blocked_probe_failure', 'BLOCKED', 'doctor_warning',
+             'BLOCKED', 'doctor_warning', 1, 'FAIL', 'runner_failure'),
+            ('doctor_fail_uninstall_fail_probe_failure', 'FAIL', 'native_doctor_failed',
+             'FAIL', 'native_uninstall_failed', 1, 'FAIL', 'runner_failure'),
+        )
+        for (label, doctor_status, doctor_reason, uninstall_status, uninstall_reason,
+             run_rc, expected_status, expected_reason) in cases:
+            with self.subTest(label=label):
+                evidence = Evidence()
+                guest = mock.Mock()
+                args = SimpleNamespace(kas_ref='a' * 40, emulator_root='fixture-root')
+                calls = []
+
+                def fake_uninstall(guest_arg, mirror_arg, local, foreign, revision,
+                                   _ds=doctor_status, _dr=doctor_reason,
+                                   _us=uninstall_status, _ur=uninstall_reason):
+                    calls.append('uninstall')
+                    local.set('KAS_DOCTOR', _ds, _dr)
+                    local.set('KAS_UNINSTALL', _us, _ur)
+                    return False
+
+                def fake_run(run_args, _rc=run_rc):
+                    run_args.after_scenario(deadline=10)
+                    return _rc
+
+                with tempfile.TemporaryDirectory() as temp:
+                    private = Path(temp)
+                    mirror = SimpleNamespace(sources={'install.sh': b'#!/bin/sh\n'})
+                    with mock.patch.dict(sys.modules, {'lab.guest': SimpleNamespace(Guest=mock.Mock(return_value=guest))}), \
+                         mock.patch('lab.run.run', side_effect=fake_run), \
+                         mock.patch.object(lifecycle, 'prepare'), \
+                         mock.patch.object(lifecycle, 'foreign_resources', return_value=None), \
+                         mock.patch.object(lifecycle, 'install', return_value=True), \
+                         mock.patch.object(lifecycle, 'idempotence', return_value=True), \
+                         mock.patch.object(lifecycle, 'reboot', return_value=True), \
+                         mock.patch.object(lifecycle, 'uninstall', side_effect=fake_uninstall), \
+                         redirect_stdout(io.StringIO()):
+                        passed = lifecycle.foreign_profile(args, private, None, [], mirror, 80, 443, evidence)
+                    self.assertFalse(passed)
+                    self.assertEqual(evidence.checks['KAS_FOREIGN_DOCTOR'],
+                                     {'status': doctor_status, 'reason': doctor_reason})
+                    self.assertEqual(evidence.checks['KAS_FOREIGN_RESOURCES'],
+                                     {'status': expected_status, 'reason': expected_reason})
+                    self.assertEqual(calls, ['uninstall'])
+                    evidence.write(private / 'public')
+                    report = json.loads((private / 'public' / 'gates.json').read_text())
+                    self.assertEqual(report['outcome'], 'FAIL')
+                    self.assertEqual(report['checks']['KAS_FOREIGN_RESOURCES'],
+                                     {'status': expected_status, 'reason': expected_reason})
+                    root = ET.parse(private / 'public' / 'junit.xml').getroot()
+                    cases_xml = {case.attrib['name']: case for case in root.findall('testcase')}
+                    self.assertEqual(len(cases_xml['KAS_FOREIGN_RESOURCES'].findall('failure')), 1)
+
+    def test_foreign_profile_preserves_doctor_blocked_and_counters(self):
+        import lab.kas_lifecycle as lifecycle
+        import sys
+        from lab.gates import Evidence
+        from types import SimpleNamespace
+        from unittest import mock
+
+        evidence = Evidence()
+        guest = mock.Mock()
+        args = SimpleNamespace(kas_ref='a' * 40, emulator_root='fixture-root')
+
+        def fake_uninstall(guest_arg, mirror_arg, local, foreign, revision):
+            local.set('KAS_UNINSTALL', 'BLOCKED', 'doctor_warning')
+            local.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+            local.measurement('doctor_ok', 35)
+            local.measurement('doctor_warn', 1)
+            local.measurement('doctor_fail', 0)
+            return False
+
+        def fake_run(run_args):
+            run_args.after_scenario(deadline=10)
+            return 0
+
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            mirror = SimpleNamespace(sources={'install.sh': b'#!/bin/sh\n'})
+            out = io.StringIO()
+            with mock.patch.dict(sys.modules, {'lab.guest': SimpleNamespace(Guest=mock.Mock(return_value=guest))}), \
+                 mock.patch('lab.run.run', side_effect=fake_run), \
+                 mock.patch.object(lifecycle, 'prepare'), \
+                 mock.patch.object(lifecycle, 'foreign_resources',
+                                   return_value={'proxy': 'PRIVATE', 'cron': 'PRIVATE'}), \
+                 mock.patch.object(lifecycle, 'install', return_value=True), \
+                 mock.patch.object(lifecycle, 'idempotence', return_value=True), \
+                 mock.patch.object(lifecycle, 'reboot', return_value=True), \
+                 mock.patch.object(lifecycle, 'uninstall', side_effect=fake_uninstall), \
+                 redirect_stdout(out):
+                passed = lifecycle.foreign_profile(args, private, None, [], mirror, 80, 443, evidence)
+        self.assertFalse(passed)
+        self.assertEqual(evidence.checks['KAS_FOREIGN_DOCTOR'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertEqual(evidence.checks['KAS_FOREIGN_RESOURCES'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertEqual(evidence.measurements,
+                         {'foreign_doctor_ok': 35, 'foreign_doctor_warn': 1, 'foreign_doctor_fail': 0})
+        self.assertNotIn('PRIVATE', json.dumps({'checks': evidence.checks,
+                                                'measurements': evidence.measurements}))
+
+    def test_foreign_profile_reports_unattempted_doctor_as_not_tested(self):
+        import lab.kas_lifecycle as lifecycle
+        import sys
+        from lab.gates import Evidence
+        from types import SimpleNamespace
+        from unittest import mock
+
+        evidence = Evidence()
+        for name in evidence.gates:
+            evidence.set(name, 'PASS', 'native_command_verified')
+        guest = mock.Mock()
+        args = SimpleNamespace(kas_ref='a' * 40, emulator_root='fixture-root')
+
+        def fake_uninstall(guest_arg, mirror_arg, local, foreign, revision):
+            local.set('KAS_UNINSTALL', 'BLOCKED', 'native_remove_not_implemented')
+            local.check('KAS_UNINSTALL_GUARD', 'PASS', 'native_command_verified')
+            return True
+
+        def fake_run(run_args):
+            run_args.after_scenario(deadline=10)
+            return 0
+
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            mirror = SimpleNamespace(sources={'install.sh': b'#!/bin/sh\n'})
+            with mock.patch.dict(sys.modules, {'lab.guest': SimpleNamespace(Guest=mock.Mock(return_value=guest))}), \
+                 mock.patch('lab.run.run', side_effect=fake_run), \
+                 mock.patch.object(lifecycle, 'prepare'), \
+                 mock.patch.object(lifecycle, 'foreign_resources', return_value=None), \
+                 mock.patch.object(lifecycle, 'install', return_value=True), \
+                 mock.patch.object(lifecycle, 'idempotence', return_value=True), \
+                 mock.patch.object(lifecycle, 'reboot', return_value=True), \
+                 mock.patch.object(lifecycle, 'uninstall', side_effect=fake_uninstall):
+                passed = lifecycle.foreign_profile(args, private, None, [], mirror, 80, 443, evidence)
+            self.assertTrue(passed)
+            self.assertEqual(evidence.checks['KAS_FOREIGN_DOCTOR'],
+                             {'status': 'NOT_TESTED', 'reason': 'unattempted'})
+            self.assertEqual(evidence.checks['KAS_FOREIGN_RESOURCES'],
+                             {'status': 'PASS', 'reason': 'native_command_verified'})
+            self.assertEqual(evidence.measurements, {})
+            evidence.write(private / 'public')
+            report = json.loads((private / 'public' / 'gates.json').read_text())
+            self.assertEqual(report['outcome'], 'BLOCKED')
+            self.assertEqual(report['checks']['KAS_FOREIGN_DOCTOR'],
+                             {'status': 'NOT_TESTED', 'reason': 'unattempted'})
+            self.assertEqual(report['measurements'], {})
+            root = ET.parse(private / 'public' / 'junit.xml').getroot()
+            tests = {case.attrib['name']: case for case in root.findall('testcase')}
+            self.assertIsNone(tests['KAS_FOREIGN_DOCTOR'].find('failure'))
+            self.assertEqual(len(tests['KAS_FOREIGN_DOCTOR'].findall('skipped')), 1)
+
+    def test_lifecycle_stops_after_blocked_doctor(self):
+        import lab.kas_lifecycle as lifecycle
+        from lab.gates import Evidence
+        from unittest import mock
+
+        evidence = Evidence()
+        guest, mirror = mock.Mock(), mock.Mock()
+        phase = {'name': 'KAS_INSTALL'}
+
+        def blocked_doctor(guest_arg, evidence_arg, revision):
+            evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+            return False
+
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            with mock.patch.object(lifecycle, 'prepare'), \
+                 mock.patch.object(lifecycle, 'install', return_value=True), \
+                 mock.patch.object(lifecycle, 'wan_guard', return_value=True), \
+                 mock.patch.object(lifecycle, 'doctor', side_effect=blocked_doctor), \
+                 mock.patch.object(lifecycle, 'idempotence') as idempotence, \
+                 redirect_stdout(io.StringIO()):
+                result = lifecycle.lifecycle(guest, mirror, 'a' * 40, evidence,
+                                             {'snapshot': lambda path: None}, private, phase)
+        self.assertFalse(result)
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertNotIn('KAS_IDEMPOTENCE', evidence.checks)
+        self.assertEqual(evidence.gates['KAS_REBOOT']['status'], 'NOT_TESTED')
+        idempotence.assert_not_called()
+
+    def test_legacy_bridge_stops_after_blocked_doctor(self):
+        import lab.kas_lifecycle as lifecycle
+        from lab.gates import Evidence
+        from unittest import mock
+
+        evidence = Evidence()
+        guest, mirror = mock.Mock(), mock.Mock()
+        phase = {'name': 'KAS_INSTALL'}
+
+        def blocked_doctor(guest_arg, evidence_arg, revision):
+            evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+            return False
+
+        with mock.patch.object(lifecycle, 'prepare'), \
+             mock.patch.object(lifecycle, 'legacy_bridge_resources', return_value={}), \
+             mock.patch.object(lifecycle, 'install', return_value=True), \
+             mock.patch.object(lifecycle, 'doctor', side_effect=blocked_doctor), \
+             mock.patch.object(lifecycle, 'idempotence') as idempotence, \
+             redirect_stdout(io.StringIO()):
+            result = lifecycle.legacy_bridge_phase(guest, mirror, 'a' * 40, evidence, phase)
+        self.assertFalse(result)
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertNotIn('KAS_IDEMPOTENCE', evidence.checks)
+        idempotence.assert_not_called()
 
 
 
