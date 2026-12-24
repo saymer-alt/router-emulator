@@ -70,6 +70,27 @@ class GateTests(unittest.TestCase):
             self.assertEqual(report['outcome'], 'BLOCKED')
             self.assertEqual(report['gates']['KAS_UPDATE_E2E']['status'], 'BLOCKED')
 
+    def test_foreign_doctor_check_is_aggregated_in_json_and_junit(self):
+        evidence = Evidence()
+        for name in evidence.gates:
+            evidence.set(name, 'PASS', 'native_command_verified')
+        evidence.check('KAS_FOREIGN_DOCTOR', 'BLOCKED', 'doctor_warning')
+        evidence.measurement('foreign_doctor_warn', 1)
+        with tempfile.TemporaryDirectory() as directory:
+            evidence.write(directory)
+            report = json.loads((Path(directory) / 'gates.json').read_text())
+            self.assertEqual(report['checks']['KAS_FOREIGN_DOCTOR'],
+                             {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+            self.assertEqual(report['measurements']['foreign_doctor_warn'], 1)
+            self.assertEqual(report['outcome'], 'BLOCKED')
+            root = ET.parse(Path(directory) / 'junit.xml').getroot()
+            tests = {case.attrib['name']: case for case in root.findall('testcase')}
+            self.assertIn('KAS_FOREIGN_DOCTOR', tests)
+            self.assertEqual(root.attrib['tests'], str(len(evidence.gates) + 1))
+            self.assertEqual(len(tests['KAS_FOREIGN_DOCTOR'].findall('skipped')), 1)
+            self.assertIn('BLOCKED: doctor_warning',
+                          tests['KAS_FOREIGN_DOCTOR'].find('skipped').attrib['message'])
+
     def test_foreign_failure_phase_labels_are_public(self):
         evidence = Evidence()
         for reason in ('foreign_setup_failed', 'foreign_proxy_changed', 'foreign_cron_changed',

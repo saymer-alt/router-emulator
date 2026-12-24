@@ -42,7 +42,7 @@ REASONS.update({'native_services_duplicate', 'native_services_not_ready', 'nativ
     'kas_update_exitcodes_passed', 'kas_update_tls_delivery_failed', 'kas_update_fixture_unavailable',
     'kas_update_precondition_missing'})
 CHECKS = ('KAS_LEGACY_RULES', 'KAS_IDEMPOTENCE', 'KAS_INSTALL_INTERRUPTION', 'KAS_UPDATE', 'KAS_FOREIGN_RESOURCES',
-          'KAS_UNINSTALL_SNAPSHOT', 'KAS_TRANSACTION_GATE', 'KAS_WAN_RESTART_GUARD', 'KAS_UNINSTALL_GUARD',
+          'KAS_FOREIGN_DOCTOR', 'KAS_UNINSTALL_SNAPSHOT', 'KAS_TRANSACTION_GATE', 'KAS_WAN_RESTART_GUARD', 'KAS_UNINSTALL_GUARD',
           'KAS_UNINSTALL_PACKAGES_REPEAT', 'KAS_UNINSTALL_PACKAGES_REBOOT',
           'KAS_UPDATE_RELEASE_UPGRADE', 'KAS_UPDATE_NOOP', 'KAS_UPDATE_IDEMPOTENT',
           'KAS_UPDATE_NETFAIL_REFUSAL', 'KAS_UPDATE_MODIFIED_REFUSAL', 'KAS_UPDATE_FOREIGN_CRON_REVIEW',
@@ -67,7 +67,8 @@ class Evidence:
         self.references[name] = value
 
     def measurement(self, name, value):
-        if name not in ('doctor_ok', 'doctor_warn', 'doctor_fail') or not isinstance(value, int) or not 0 <= value <= 10000:
+        if name not in ('doctor_ok', 'doctor_warn', 'doctor_fail',
+                        'foreign_doctor_ok', 'foreign_doctor_warn', 'foreign_doctor_fail') or not isinstance(value, int) or not 0 <= value <= 10000:
             raise ValueError('invalid public measurement')
         self.measurements[name] = value
 

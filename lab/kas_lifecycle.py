@@ -224,24 +224,39 @@ def doctor_warning_categories(output):
 
 
 def doctor(guest, evidence, revision):
-    code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
-        ' sh /opt/lab/mihomo-doctor.sh', timeout=240)
+    """Record the strict Doctor verdict and return whether independent checks
+    may continue. A valid WARN stays BLOCKED/doctor_warning but is not a
+    failed execution; FAIL or malformed output stops dependent operations."""
+    try:
+        code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
+            ' sh /opt/lab/mihomo-doctor.sh', timeout=240)
+    except Exception:
+        evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
+        print('KAS DOCTOR: FAIL', flush=True)
+        print('KAS DOCTOR DIAGNOSTIC: execution_error', flush=True)
+        return False
     output = plain(output)
     for label, key in (('OK', 'doctor_ok'), ('WARN', 'doctor_warn'), ('FAIL', 'doctor_fail')):
         count = re.search(r'(?m)^' + label + r':\s+(\d+)', output)
         if count:
             evidence.measurement(key, int(count[1]))
     failures = re.search(r'(?m)^FAIL:\s+(\d+)', output)
-    if code == 0 and failures and int(failures[1]) == 0 and 'Overall status: OK' in output:
+    warnings = re.search(r'(?m)^WARN:\s+(\d+)', output)
+    if (code == 0 and warnings and int(warnings[1]) == 0
+            and failures and int(failures[1]) == 0
+            and 'Overall status: OK' in output):
         evidence.set('KAS_DOCTOR', 'PASS', 'native_doctor_passed')
-    elif code == 1 and failures and int(failures[1]) == 0 and 'Overall status: WARN' in output:
+    elif (code == 1 and warnings and int(warnings[1]) > 0
+          and failures and int(failures[1]) == 0
+          and 'Overall status: WARN' in output):
         evidence.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
     else:
         evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
-    print('KAS DOCTOR: ' + evidence.gates['KAS_DOCTOR']['status'], flush=True)
+    status = evidence.gates['KAS_DOCTOR']['status']
+    print('KAS DOCTOR: ' + status, flush=True)
     print('KAS DOCTOR DIAGNOSTIC: exit=%d warnings=%s' %
           (code, doctor_warning_categories(output)), flush=True)
-    return code in (0, 1) and failures and int(failures[1]) == 0
+    return status in ('PASS', 'BLOCKED')
 
 
 STABLE_FILES = ('/opt/etc/mihomo/config.yaml', '/opt/var/lib/magitrickle/config.yaml',
@@ -877,11 +892,18 @@ def uninstall(guest, mirror, evidence, foreign, revision):
         evidence.set('KAS_UNINSTALL', 'FAIL', 'native_uninstall_failed')
         return False
     phase('post-reinstall doctor')
+    # Actual offline-WAN checks generate history; no fabricated healthy entry.
+    if not wan_guard(guest, evidence):
+        evidence.set('KAS_UNINSTALL', 'BLOCKED', 'execution_failed')
+        return False
     if not doctor(guest, evidence, revision):
-        evidence.set('KAS_UNINSTALL', 'FAIL', 'native_uninstall_failed')
+        verdict = evidence.gates['KAS_DOCTOR']
+        evidence.set('KAS_UNINSTALL', verdict['status'], verdict['reason'])
+        print('KAS UNINSTALL: removal and reinstall completed; Doctor ' + verdict['status'], flush=True)
         return False
     evidence.set('KAS_UNINSTALL', 'PASS', 'native_uninstall_passed')
-    print('KAS UNINSTALL: clean reinstall and Doctor passed after removal', flush=True)
+    print('KAS UNINSTALL: clean reinstall completed; Doctor ' +
+          evidence.gates['KAS_DOCTOR']['status'], flush=True)
     return True
 
 
@@ -908,6 +930,10 @@ def removal_teardown_clean(guest, foreign):
         return absent('/bin/ndmc -c "show running-config" | grep -c "^interface ' + match.group(1) + '$"')
 
     checks = [
+        ('locks and maintenance cleaned', guest.execute(
+            'test ! -e /tmp/mihomo-lifecycle.lock.d && '
+            'test ! -e /tmp/mihomo_watchdog.lock.d && '
+            'test ! -e /tmp/mihomo.maintenance')[0] == 0),
         ('ledger removed', absent('cat /opt/etc/keenetic-auto-setup/ownership.v1')),
         ('watchdog wrapper removed', absent('cat /opt/etc/cron.5mins/mihomo_watchdog')),
         ('watchdog binary removed', absent('cat /opt/bin/mihomo_watchdog.sh')),
@@ -986,7 +1012,7 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
     started = {'probes': False}
     # The published check carries one fixed public label naming the actual
     # failing phase; guest text, UART output and configuration stay private.
-    failure = {'reason': 'execution_failed'}
+    failure = {'reason': 'execution_failed', 'failed': False}
 
     def probes(**context):
         guest = Guest(credentials, root, deadline=context['deadline'])
@@ -996,9 +1022,11 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
                 guest.connect(240)
             except TimeoutError:
                 failure['reason'] = 'native_command_timed_out'
+                failure['failed'] = True
                 return
             except RuntimeError:
                 failure['reason'] = 'authentication_rejected'
+                failure['failed'] = True
                 return
             failure['reason'] = 'verified_tls_source_failed'
             prepare(guest, mirror, args.kas_ref)
@@ -1009,27 +1037,34 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
                 recorded = local.gates['KAS_INSTALL']
                 if recorded['status'] == 'FAIL':
                     failure['reason'] = recorded['reason']
+                    failure['failed'] = True
                 return
             failure['reason'] = 'idempotence_failed'
             if not idempotence(guest, mirror, args.kas_ref, local, foreign):
                 recorded = local.checks.get('KAS_IDEMPOTENCE')
                 if recorded and recorded['status'] == 'FAIL':
                     failure['reason'] = recorded['reason']
+                    failure['failed'] = True
                 return
             if not reboot(guest, mirror, local, context, foreign):
                 recorded = local.gates['KAS_REBOOT']
                 failure['reason'] = recorded['reason'] if recorded['status'] == 'FAIL' else 'native_reboot_failed'
+                failure['failed'] = recorded['status'] == 'FAIL'
                 return
             completed['ok'] = uninstall(guest, mirror, local, foreign, args.kas_ref)
             if not completed['ok']:
                 recorded = local.gates['KAS_UNINSTALL']
                 failure['reason'] = recorded['reason'] if recorded['status'] == 'FAIL' else 'execution_failed'
+                failure['failed'] = recorded['status'] == 'FAIL'
         except ContractFailure as error:
             failure['reason'] = error.reason
+            failure['failed'] = True
         except TimeoutError:
             failure['reason'] = 'native_command_timed_out'
+            failure['failed'] = True
         except RuntimeError:
             failure['reason'] = 'native_command_failed'
+            failure['failed'] = True
         finally:
             guest.close()
 
@@ -1040,6 +1075,12 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
         lan_forwards='8080:80;8022:222', mirror_port=port,
         mirror_tls_port=tls_port, after_scenario=probes))
     passed = result == 0 and completed['ok']
+    # The clean profile must not hide the foreign profile's Doctor verdict.
+    verdict = local.gates['KAS_DOCTOR']
+    evidence.check('KAS_FOREIGN_DOCTOR', verdict['status'], verdict['reason'])
+    for key in ('doctor_ok', 'doctor_warn', 'doctor_fail'):
+        if key in local.measurements:
+            evidence.measurement('foreign_' + key, local.measurements[key])
     if passed:
         evidence.check('KAS_FOREIGN_RESOURCES', 'PASS', 'native_command_verified')
     else:
@@ -1047,7 +1088,19 @@ def foreign_profile(args, private, credentials, coldboot, mirror, port, tls_port
             # The UART scenario failed, or the controller hook raised; only a
             # scenario failure may be reported as a serial timeout.
             failure['reason'] = 'serial_timeout' if not started['probes'] else 'runner_failure'
-        evidence.check('KAS_FOREIGN_RESOURCES', 'FAIL', failure['reason'])
+        blocked = local.gates['KAS_UNINSTALL']
+        # A FAIL from Doctor, uninstall or the probes must never be hidden
+        # behind another component's BLOCKED status.
+        if result != 0 or failure['failed'] or verdict['status'] == 'FAIL' or blocked['status'] == 'FAIL':
+            reason = failure['reason']
+            if result == 0 and not failure['failed']:
+                reason = verdict['reason'] if verdict['status'] == 'FAIL' else blocked['reason']
+            evidence.check('KAS_FOREIGN_RESOURCES', 'FAIL', reason)
+        elif verdict['status'] == 'BLOCKED' or blocked['status'] == 'BLOCKED':
+            evidence.check('KAS_FOREIGN_RESOURCES', 'BLOCKED',
+                           verdict['reason'] if verdict['status'] == 'BLOCKED' else blocked['reason'])
+        else:
+            evidence.check('KAS_FOREIGN_RESOURCES', 'FAIL', failure['reason'])
     return passed
 
 def legacy_bridge_phase(guest, mirror, revision, evidence, phase,
