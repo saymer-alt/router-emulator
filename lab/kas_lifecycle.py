@@ -224,8 +224,17 @@ def doctor_warning_categories(output):
 
 
 def doctor(guest, evidence, revision):
-    code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
-        ' sh /opt/lab/mihomo-doctor.sh', timeout=240)
+    """Record the strict Doctor verdict and return whether independent checks
+    may continue. A valid WARN stays BLOCKED/doctor_warning but is not a
+    failed execution; FAIL or malformed output stops dependent operations."""
+    try:
+        code, output, errors = guest.execute('KEENETIC_AUTO_SETUP_REF=' + revision +
+            ' sh /opt/lab/mihomo-doctor.sh', timeout=240)
+    except Exception:
+        evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
+        print('KAS DOCTOR: FAIL', flush=True)
+        print('KAS DOCTOR DIAGNOSTIC: execution_error', flush=True)
+        return False
     output = plain(output)
     for label, key in (('OK', 'doctor_ok'), ('WARN', 'doctor_warn'), ('FAIL', 'doctor_fail')):
         count = re.search(r'(?m)^' + label + r':\s+(\d+)', output)
@@ -243,10 +252,11 @@ def doctor(guest, evidence, revision):
         evidence.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
     else:
         evidence.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
-    print('KAS DOCTOR: ' + evidence.gates['KAS_DOCTOR']['status'], flush=True)
+    status = evidence.gates['KAS_DOCTOR']['status']
+    print('KAS DOCTOR: ' + status, flush=True)
     print('KAS DOCTOR DIAGNOSTIC: exit=%d warnings=%s' %
           (code, doctor_warning_categories(output)), flush=True)
-    return evidence.gates['KAS_DOCTOR']['status'] == 'PASS'
+    return status in ('PASS', 'BLOCKED')
 
 
 STABLE_FILES = ('/opt/etc/mihomo/config.yaml', '/opt/var/lib/magitrickle/config.yaml',
@@ -892,7 +902,8 @@ def uninstall(guest, mirror, evidence, foreign, revision):
         print('KAS UNINSTALL: removal and reinstall completed; Doctor ' + verdict['status'], flush=True)
         return False
     evidence.set('KAS_UNINSTALL', 'PASS', 'native_uninstall_passed')
-    print('KAS UNINSTALL: clean reinstall and Doctor passed after removal', flush=True)
+    print('KAS UNINSTALL: clean reinstall completed; Doctor ' +
+          evidence.gates['KAS_DOCTOR']['status'], flush=True)
     return True
 
 

@@ -81,6 +81,7 @@ class LifecycleDataTests(unittest.TestCase):
         from lab.gates import Evidence
         for code, warnings, failures, overall, expected in (
                 (0, 0, 0, 'OK', 'PASS'), (1, 1, 0, 'WARN', 'BLOCKED'),
+                (1, 2, 0, 'WARN', 'BLOCKED'),
                 (2, 0, 1, 'FAIL', 'FAIL'), (1, 0, 0, 'missing', 'FAIL'),
                 (0, 1, 0, 'OK', 'FAIL'), (0, 0, 0, 'WARN', 'FAIL')):
             class Guest:
@@ -91,7 +92,9 @@ class LifecycleDataTests(unittest.TestCase):
             stream = io.StringIO()
             with redirect_stdout(stream):
                 result = doctor(Guest(), evidence, 'a' * 40)
-            self.assertEqual(result, expected == 'PASS')
+            # PASS and valid WARN (BLOCKED gate) may continue independent checks;
+            # FAIL or malformed output stops them.
+            self.assertEqual(result, expected in ('PASS', 'BLOCKED'))
             self.assertEqual(evidence.gates['KAS_DOCTOR']['status'], expected)
             self.assertEqual(evidence.measurements.get('doctor_ok'), 35)
             self.assertEqual(evidence.measurements.get('doctor_warn'), warnings)
@@ -104,6 +107,45 @@ class LifecycleDataTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temp:
                 evidence.write(temp)
                 self.assertEqual(json.loads((Path(temp) / 'gates.json').read_text())['outcome'], expected)
+
+    def test_doctor_malformed_output_fails_closed(self):
+        from lab.kas_lifecycle import doctor
+        from lab.gates import Evidence
+        for code, output in (
+                (0, 'OK: 35\nFAIL: 0\nOverall status: OK'),
+                (0, 'OK: 35\nWARN: 0\nOverall status: OK'),
+                (0, 'OK: 35\nWARN: 0\nFAIL: 0\nOverall status: UNKNOWN'),
+                (1, 'OK: 35\nWARN: 0\nFAIL: 0\nOverall status: WARN'),
+                (0, 'OK: 35\nWARN: x\nFAIL: 0\nOverall status: OK'),
+                (0, '')):
+            class Guest:
+                def execute(self, *args, **kwargs):
+                    return code, output + '\nPRIVATE-MALFORMED', ''
+            evidence = Evidence()
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                result = doctor(Guest(), evidence, 'a' * 40)
+            self.assertFalse(result)
+            self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                             {'status': 'FAIL', 'reason': 'native_doctor_failed'})
+            self.assertNotIn('PRIVATE', stream.getvalue())
+
+    def test_doctor_execution_error_fails_closed(self):
+        from lab.kas_lifecycle import doctor
+        from lab.gates import Evidence
+        for error in (RuntimeError('PRIVATE-ERROR'), TimeoutError('PRIVATE-TIMEOUT')):
+            class Guest:
+                def execute(self, *args, **kwargs):
+                    raise error
+            evidence = Evidence()
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                result = doctor(Guest(), evidence, 'a' * 40)
+            self.assertFalse(result)
+            self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                             {'status': 'FAIL', 'reason': 'native_doctor_failed'})
+            self.assertIn('KAS DOCTOR DIAGNOSTIC: execution_error', stream.getvalue())
+            self.assertNotIn('PRIVATE', stream.getvalue())
 
     def test_teardown_rejects_leftover_lock_or_maintenance(self):
         from lab.kas_lifecycle import removal_teardown_clean
@@ -633,8 +675,8 @@ class UninstallPhaseTests(unittest.TestCase):
             if doctor_result == 'BLOCKED':
                 evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
                 evidence_arg.measurement('doctor_warn', 1)
-            else:
-                evidence_arg.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
+                return True
+            evidence_arg.set('KAS_DOCTOR', 'FAIL', 'native_doctor_failed')
             return False
 
         real_loads = json.loads
@@ -660,18 +702,18 @@ class UninstallPhaseTests(unittest.TestCase):
             result = lifecycle.uninstall(guest, mirror, evidence, None, 'f' * 40)
         return result, evidence, stream.getvalue(), doctor_mock, removals
 
-    def test_post_reinstall_doctor_warning_keeps_blocked_verdict(self):
+    def test_post_reinstall_doctor_warning_completes_with_blocked_gate(self):
         guest = self._transactional_guest()
         result, evidence, out, doctor_mock, removals = self._run_transactional_uninstall(guest, 'BLOCKED')
-        self.assertFalse(result)
+        self.assertTrue(result)
         doctor_mock.assert_called_once()
         self.assertEqual(evidence.gates['KAS_DOCTOR'],
                          {'status': 'BLOCKED', 'reason': 'doctor_warning'})
         self.assertEqual(evidence.gates['KAS_UNINSTALL'],
-                         {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+                         {'status': 'PASS', 'reason': 'native_uninstall_passed'})
         self.assertEqual(evidence.measurements['doctor_warn'], 1)
-        self.assertIn('removal and reinstall completed; Doctor BLOCKED', out)
-        self.assertNotIn('clean reinstall and Doctor passed', out)
+        self.assertIn('clean reinstall completed; Doctor BLOCKED', out)
+        self.assertNotIn('Doctor passed', out)
         self.assertEqual(len(removals), 2)
 
     def test_post_reinstall_doctor_failure_is_not_hidden(self):
@@ -680,7 +722,8 @@ class UninstallPhaseTests(unittest.TestCase):
         self.assertFalse(result)
         self.assertEqual(evidence.gates['KAS_UNINSTALL'],
                          {'status': 'FAIL', 'reason': 'native_doctor_failed'})
-        self.assertNotIn('clean reinstall and Doctor passed', out)
+        self.assertIn('removal and reinstall completed; Doctor FAIL', out)
+        self.assertNotIn('Doctor passed', out)
 
     def test_post_reinstall_wan_guard_blocks_before_doctor(self):
         guest = self._transactional_guest()
@@ -690,7 +733,7 @@ class UninstallPhaseTests(unittest.TestCase):
         doctor_mock.assert_not_called()
         self.assertEqual(evidence.gates['KAS_UNINSTALL'],
                          {'status': 'BLOCKED', 'reason': 'execution_failed'})
-        self.assertNotIn('clean reinstall and Doctor passed', out)
+        self.assertNotIn('Doctor passed', out)
 
     def test_foreign_profile_fail_not_masked_by_blocked(self):
         import lab.kas_lifecycle as lifecycle
@@ -704,6 +747,8 @@ class UninstallPhaseTests(unittest.TestCase):
              'BLOCKED', 'doctor_warning', 0, 'FAIL', 'native_doctor_failed'),
             ('doctor_blocked_uninstall_fail', 'BLOCKED', 'doctor_warning',
              'FAIL', 'native_uninstall_failed', 0, 'FAIL', 'native_uninstall_failed'),
+            ('doctor_blocked_resource_fail', 'BLOCKED', 'doctor_warning',
+             'FAIL', 'native_rules_not_ready', 0, 'FAIL', 'native_rules_not_ready'),
             ('doctor_fail_uninstall_fail', 'FAIL', 'native_doctor_failed',
              'FAIL', 'native_uninstall_failed', 0, 'FAIL', 'native_uninstall_failed'),
             ('doctor_blocked_probe_failure', 'BLOCKED', 'doctor_warning',
@@ -807,6 +852,62 @@ class UninstallPhaseTests(unittest.TestCase):
         self.assertNotIn('PRIVATE', json.dumps({'checks': evidence.checks,
                                                 'measurements': evidence.measurements}))
 
+    def test_foreign_profile_blocked_doctor_without_other_failure_is_blocked(self):
+        import lab.kas_lifecycle as lifecycle
+        import sys
+        from lab.gates import Evidence
+        from types import SimpleNamespace
+        from unittest import mock
+
+        evidence = Evidence()
+        for name in evidence.gates:
+            evidence.set(name, 'PASS', 'native_command_verified')
+        guest = mock.Mock()
+        args = SimpleNamespace(kas_ref='a' * 40, emulator_root='fixture-root')
+
+        def fake_uninstall(guest_arg, mirror_arg, local, foreign, revision):
+            local.set('KAS_UNINSTALL', 'PASS', 'native_uninstall_passed')
+            local.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
+            local.measurement('doctor_ok', 35)
+            local.measurement('doctor_warn', 1)
+            local.measurement('doctor_fail', 0)
+            return True
+
+        def fake_run(run_args):
+            run_args.after_scenario(deadline=10)
+            return 0
+
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            mirror = SimpleNamespace(sources={'install.sh': b'#!/bin/sh\n'})
+            with mock.patch.dict(sys.modules, {'lab.guest': SimpleNamespace(Guest=mock.Mock(return_value=guest))}), \
+                 mock.patch('lab.run.run', side_effect=fake_run), \
+                 mock.patch.object(lifecycle, 'prepare'), \
+                 mock.patch.object(lifecycle, 'foreign_resources', return_value=None), \
+                 mock.patch.object(lifecycle, 'install', return_value=True), \
+                 mock.patch.object(lifecycle, 'idempotence', return_value=True), \
+                 mock.patch.object(lifecycle, 'reboot', return_value=True), \
+                 mock.patch.object(lifecycle, 'uninstall', side_effect=fake_uninstall), \
+                 redirect_stdout(io.StringIO()):
+                passed = lifecycle.foreign_profile(args, private, None, [], mirror, 80, 443, evidence)
+            self.assertTrue(passed)
+            self.assertEqual(evidence.checks['KAS_FOREIGN_DOCTOR'],
+                             {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+            self.assertEqual(evidence.checks['KAS_FOREIGN_RESOURCES'],
+                             {'status': 'PASS', 'reason': 'native_command_verified'})
+            self.assertEqual(evidence.measurements,
+                             {'foreign_doctor_ok': 35, 'foreign_doctor_warn': 1, 'foreign_doctor_fail': 0})
+            evidence.write(private / 'public')
+            report = json.loads((private / 'public' / 'gates.json').read_text())
+            self.assertEqual(report['outcome'], 'BLOCKED')
+            root = ET.parse(private / 'public' / 'junit.xml').getroot()
+            self.assertEqual(root.attrib['failures'], '0')
+            tests = {case.attrib['name']: case for case in root.findall('testcase')}
+            self.assertEqual(len(tests['KAS_FOREIGN_DOCTOR'].findall('skipped')), 1)
+            self.assertIsNone(tests['KAS_FOREIGN_DOCTOR'].find('failure'))
+            self.assertIsNone(tests['KAS_FOREIGN_RESOURCES'].find('failure'))
+            self.assertEqual(len(tests['KAS_FOREIGN_RESOURCES'].findall('skipped')), 0)
+
     def test_foreign_profile_reports_unattempted_doctor_as_not_tested(self):
         import lab.kas_lifecycle as lifecycle
         import sys
@@ -858,61 +959,164 @@ class UninstallPhaseTests(unittest.TestCase):
             self.assertIsNone(tests['KAS_FOREIGN_DOCTOR'].find('failure'))
             self.assertEqual(len(tests['KAS_FOREIGN_DOCTOR'].findall('skipped')), 1)
 
-    def test_lifecycle_stops_after_blocked_doctor(self):
+    def _run_lifecycle_with_doctor(self, execute_result=None, execute_error=None):
         import lab.kas_lifecycle as lifecycle
         from lab.gates import Evidence
         from unittest import mock
 
         evidence = Evidence()
         guest, mirror = mock.Mock(), mock.Mock()
+        if execute_error is not None:
+            guest.execute.side_effect = execute_error
+        else:
+            guest.execute.return_value = execute_result
         phase = {'name': 'KAS_INSTALL'}
-
-        def blocked_doctor(guest_arg, evidence_arg, revision):
-            evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
-            return False
-
+        out = io.StringIO()
         with tempfile.TemporaryDirectory() as temp:
             private = Path(temp)
             with mock.patch.object(lifecycle, 'prepare'), \
                  mock.patch.object(lifecycle, 'install', return_value=True), \
                  mock.patch.object(lifecycle, 'wan_guard', return_value=True), \
-                 mock.patch.object(lifecycle, 'doctor', side_effect=blocked_doctor), \
-                 mock.patch.object(lifecycle, 'idempotence') as idempotence, \
-                 redirect_stdout(io.StringIO()):
-                result = lifecycle.lifecycle(guest, mirror, 'a' * 40, evidence,
-                                             {'snapshot': lambda path: None}, private, phase)
-        self.assertFalse(result)
+                 mock.patch.object(lifecycle, 'idempotence', return_value=True) as idempotence, \
+                 mock.patch.object(lifecycle, 'interrupted_repeat', return_value=True), \
+                 mock.patch.object(lifecycle, 'reboot', return_value=True) as reboot, \
+                 mock.patch.object(lifecycle, 'update_and_rollback', return_value=True) as rollback, \
+                 mock.patch.object(lifecycle, 'uninstall', return_value=True) as uninstall, \
+                 redirect_stdout(out):
+                result = lifecycle.lifecycle(
+                    guest, mirror, 'a' * 40, evidence,
+                    {'snapshot': lambda path: None}, private, phase)
+        return result, evidence, out.getvalue(), phase, idempotence, reboot, rollback, uninstall
+
+    def test_lifecycle_continues_after_doctor_pass(self):
+        result, evidence, out, phase, idempotence, reboot, rollback, uninstall = \
+            self._run_lifecycle_with_doctor(execute_result=(
+                0, 'OK: 35\nWARN: 0\nFAIL: 0\nOverall status: OK', ''))
+        self.assertTrue(result)
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'PASS', 'reason': 'native_doctor_passed'})
+        self.assertEqual(phase['name'], 'KAS_UNINSTALL')
+        idempotence.assert_called_once()
+        reboot.assert_called_once()
+        rollback.assert_called_once()
+        uninstall.assert_called_once()
+
+    def test_lifecycle_continues_after_valid_doctor_warning(self):
+        # Reproduces the P6-C1 regression on host: valid WARN/FAIL:0 must keep
+        # the Doctor gate BLOCKED but allow independent checks to continue.
+        result, evidence, out, phase, idempotence, reboot, rollback, uninstall = \
+            self._run_lifecycle_with_doctor(execute_result=(
+                1, 'OK: 33\nWARN: 2\nFAIL: 0\n[WARN] private-router-data\nOverall status: WARN', ''))
+        self.assertTrue(result)
         self.assertEqual(evidence.gates['KAS_DOCTOR'],
                          {'status': 'BLOCKED', 'reason': 'doctor_warning'})
-        self.assertNotIn('KAS_IDEMPOTENCE', evidence.checks)
-        self.assertEqual(evidence.gates['KAS_REBOOT']['status'], 'NOT_TESTED')
-        idempotence.assert_not_called()
+        self.assertEqual(evidence.measurements,
+                         {'doctor_ok': 33, 'doctor_warn': 2, 'doctor_fail': 0})
+        self.assertIn('KAS DOCTOR: BLOCKED', out)
+        self.assertNotIn('private-router-data', out)
+        self.assertEqual(phase['name'], 'KAS_UNINSTALL')
+        idempotence.assert_called_once()
+        reboot.assert_called_once()
+        rollback.assert_called_once()
+        uninstall.assert_called_once()
 
-    def test_legacy_bridge_stops_after_blocked_doctor(self):
+    def test_lifecycle_stops_after_doctor_fail(self):
+        result, evidence, out, phase, idempotence, reboot, rollback, uninstall = \
+            self._run_lifecycle_with_doctor(execute_result=(
+                2, 'OK: 32\nWARN: 0\nFAIL: 1\n[FAIL] PRIVATE-FAIL-DETAIL\nOverall status: FAIL', ''))
+        self.assertFalse(result)
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'FAIL', 'reason': 'native_doctor_failed'})
+        self.assertEqual(phase['name'], 'KAS_DOCTOR')
+        idempotence.assert_not_called()
+        reboot.assert_not_called()
+        rollback.assert_not_called()
+        uninstall.assert_not_called()
+        self.assertNotIn('PRIVATE-FAIL-DETAIL', out)
+
+    def test_lifecycle_stops_after_doctor_execution_error(self):
+        for error in (RuntimeError('PRIVATE-ERROR'), TimeoutError('PRIVATE-TIMEOUT')):
+            with self.subTest(error=type(error).__name__):
+                result, evidence, out, phase, idempotence, reboot, rollback, uninstall = \
+                    self._run_lifecycle_with_doctor(execute_error=error)
+                self.assertFalse(result)
+                self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                                 {'status': 'FAIL', 'reason': 'native_doctor_failed'})
+                self.assertIn('KAS DOCTOR DIAGNOSTIC: execution_error', out)
+                self.assertNotIn('PRIVATE', out)
+                idempotence.assert_not_called()
+                reboot.assert_not_called()
+                rollback.assert_not_called()
+                uninstall.assert_not_called()
+
+    def _run_legacy_bridge_with_doctor(self, execute_result):
         import lab.kas_lifecycle as lifecycle
         from lab.gates import Evidence
         from unittest import mock
 
         evidence = Evidence()
         guest, mirror = mock.Mock(), mock.Mock()
+        guest.execute.return_value = execute_result
         phase = {'name': 'KAS_INSTALL'}
+        out = io.StringIO()
 
-        def blocked_doctor(guest_arg, evidence_arg, revision):
-            evidence_arg.set('KAS_DOCTOR', 'BLOCKED', 'doctor_warning')
-            return False
+        def ok_idempotence(*args, **kwargs):
+            evidence.check('KAS_IDEMPOTENCE', 'PASS', 'native_command_verified')
+            return True
 
         with mock.patch.object(lifecycle, 'prepare'), \
              mock.patch.object(lifecycle, 'legacy_bridge_resources', return_value={}), \
              mock.patch.object(lifecycle, 'install', return_value=True), \
-             mock.patch.object(lifecycle, 'doctor', side_effect=blocked_doctor), \
-             mock.patch.object(lifecycle, 'idempotence') as idempotence, \
-             redirect_stdout(io.StringIO()):
+             mock.patch.object(lifecycle, 'idempotence', side_effect=ok_idempotence) as idempotence, \
+             redirect_stdout(out):
             result = lifecycle.legacy_bridge_phase(guest, mirror, 'a' * 40, evidence, phase)
-        self.assertFalse(result)
+        return result, evidence, out.getvalue(), idempotence
+
+    def test_legacy_bridge_continues_after_valid_doctor_warning(self):
+        result, evidence, out, idempotence = self._run_legacy_bridge_with_doctor((
+            1, 'OK: 33\nWARN: 2\nFAIL: 0\n[WARN] private-router-data\nOverall status: WARN', ''))
+        self.assertTrue(result)
         self.assertEqual(evidence.gates['KAS_DOCTOR'],
                          {'status': 'BLOCKED', 'reason': 'doctor_warning'})
+        self.assertEqual(evidence.checks['KAS_IDEMPOTENCE'],
+                         {'status': 'PASS', 'reason': 'native_command_verified'})
+        idempotence.assert_called_once()
+        self.assertNotIn('private-router-data', out)
+
+    def test_legacy_bridge_stops_after_doctor_fail(self):
+        result, evidence, out, idempotence = self._run_legacy_bridge_with_doctor((
+            2, 'OK: 32\nWARN: 0\nFAIL: 1\n[FAIL] PRIVATE-FAIL-DETAIL\nOverall status: FAIL', ''))
+        self.assertFalse(result)
+        self.assertEqual(evidence.gates['KAS_DOCTOR'],
+                         {'status': 'FAIL', 'reason': 'native_doctor_failed'})
         self.assertNotIn('KAS_IDEMPOTENCE', evidence.checks)
         idempotence.assert_not_called()
+        self.assertNotIn('PRIVATE-FAIL-DETAIL', out)
+
+    def test_known_no_remove_guard_stays_blocked_not_successful_removal(self):
+        import lab.kas_lifecycle as lifecycle
+        from lab.gates import Evidence
+        from unittest import mock
+
+        guard_commands = ['sh /opt/lab/uninstall.sh --remove', 'sh /opt/lab/uninstall.sh --purge']
+        guest = _UninstallGuest(execute_plan={
+            cmd: (3, '', '[BLOCKED]') for cmd in guard_commands})
+        mirror = type('Mirror', (), {'sources': {
+            'install.sh': b'#!/bin/sh\n', 'uninstall.sh': b'synthetic fixture'}})()
+        evidence = Evidence()
+        with mock.patch.object(lifecycle, 'contract', return_value={}), \
+             mock.patch.object(lifecycle.hashlib, 'sha256') as sha256:
+            sha256.return_value.hexdigest.return_value = self.LOCK['uninstall_no_remove_sha256']
+            result = lifecycle.uninstall(guest, mirror, evidence, None, 'f' * 40)
+        self.assertTrue(result)
+        self.assertEqual(evidence.gates['KAS_UNINSTALL'],
+                         {'status': 'BLOCKED', 'reason': 'native_remove_not_implemented'})
+        self.assertEqual(evidence.checks['KAS_UNINSTALL_GUARD'],
+                         {'status': 'PASS', 'reason': 'native_command_verified'})
+        self.assertEqual([cmd for cmd in guest.executes if cmd in guard_commands],
+                         guard_commands)
+        self.assertFalse(any('mihomo-doctor.sh' in cmd
+                             for cmd in guest.commands + guest.executes))
 
 
 
