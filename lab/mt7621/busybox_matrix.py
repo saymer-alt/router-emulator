@@ -58,12 +58,12 @@ OLD_IPK_VERSION = "1.38.0-3"
 # verified 2026-11-18), so the skew reproduction is explicitly SYNTHETIC
 # at package level and REAL at ELF/loader level.
 CURL_IPK_URL = "https://bin.entware.net/mipselsf-k3.4/curl_8.23.0-1_mipsel-3.4.ipk"
-CURL_IPK_SHA = "4b821e371d7efae77c35bd4dbd16cffa201db820d99ed8c4b270f77c9ba72fac"
+CURL_IPK_SHA = "c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a"
 LIBCURL_IPK_URL = "https://bin.entware.net/mipselsf-k3.4/libcurl_8.23.0-1_mipsel-3.4.ipk"
-LIBCURL_IPK_SHA = "f2f5f3cfd08413806c7970305d3aa4f52a3bd828c6d06fc99ac58896eb5510c4"
-MODEL_IPK_SHA = "aa5066cdca7355db18986be9501c32beaf1ed800ad5a631098109b62cdfaa344"
+LIBCURL_IPK_SHA = "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d"
+MODEL_IPK_SHA = "c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94"
 FOREIGN_LIBCURL_URL = "https://bin.entware.net/aarch64-k3.10/libcurl_8.23.0-1_aarch64-3.10.ipk"
-FOREIGN_LIBCURL_SHA = "d5d3eca432e020efd92a3dc063bb5c4b2433190ce36680964451b9d76333eec1"
+FOREIGN_LIBCURL_SHA = "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95"
 
 BOOT_PATTERN = "Boot and Recovery Environment"
 

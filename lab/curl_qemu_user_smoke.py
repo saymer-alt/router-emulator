@@ -23,16 +23,16 @@ from lab.make_curl_skew_model import build_model, sha256, _members
 DATA = {
     "aarch64-3.10": {
         "feed": "aarch64-k3.10",
-        "curl": "0a4763ba37644b4a02c7e8d9e737c91e3efd78d29e7286cf8a07c643e891bf1d",
-        "libcurl": "d5d3eca432e020efd92a3dc063bb5c4b2433190ce36680964451b9d76333eec1",
-        "model": "e5087a0734bbf766c786c17a4a97a93081e97cb70fe17f7fc0c3300b2822bd77",
+        "curl": "fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc",
+        "libcurl": "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
+        "model": "c4232195a7bd26552c61252b7e89caa5b79a0e7f2f49f0a7dd3d42837b55b363",
         "qemu": "qemu-aarch64-static",
     },
     "mipsel-3.4": {
         "feed": "mipselsf-k3.4",
-        "curl": "4b821e371d7efae77c35bd4dbd16cffa201db820d99ed8c4b270f77c9ba72fac",
-        "libcurl": "f2f5f3cfd08413806c7970305d3aa4f52a3bd828c6d06fc99ac58896eb5510c4",
-        "model": "1d21d649b3a8037efd6bc005844227853344c09d1a8ff253c506578a839ca114",
+        "curl": "c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a",
+        "libcurl": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
+        "model": "c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94",
         "qemu": "qemu-mipsel-static",
     },
 }

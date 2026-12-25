@@ -17,8 +17,8 @@ import tarfile
 from pathlib import Path
 
 SOURCE_SHA256 = {
-    "aarch64-3.10": "d5d3eca432e020efd92a3dc063bb5c4b2433190ce36680964451b9d76333eec1",
-    "mipsel-3.4": "f2f5f3cfd08413806c7970305d3aa4f52a3bd828c6d06fc99ac58896eb5510c4",
+    "aarch64-3.10": "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
+    "mipsel-3.4": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
 }
 MACHINE = {"aarch64-3.10": 183, "mipsel-3.4": 8}
 OLD_SYMBOL = b"curl_multi_get_offt\x00"
