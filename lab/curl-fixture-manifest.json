@@ -8,8 +8,18 @@
     "performed": false,
     "remote_mutations": false,
     "status": "PREPARED_NOT_PUBLISHED",
-    "requires": "OWNER and Coordinator approval before publication to a new immutable release",
-    "existing_release_untouched": "cas-20261219-batch1"
+    "requires": "OWNER GO after independent acceptance; include license notices in the immutable release; no publication before OWNER GO",
+    "existing_release_untouched": "cas-20261219-batch1",
+    "expected_release_assets": [
+      "c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a",
+      "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
+      "c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94",
+      "fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc",
+      "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
+      "c4232195a7bd26552c61252b7e89caa5b79a0e7f2f49f0a7dd3d42837b55b363",
+      "COPYING.curl-8.23.0.txt",
+      "NOTICE-curl-fixtures.md"
+    ]
   },
   "candidate_commit": "3872a41e42243e5640c25074013230c3df3980be",
   "candidate_tree": "020148a8ea85fa5a5b576503a4c810fe58a12536",
@@ -53,8 +63,8 @@
           "asset_name": "c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a",
           "filename": "curl_8.23.0-1_mipsel-3.4.ipk",
           "category": "oss_package",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/mipselsf-k3.4/curl_8.23.0-1_mipsel-3.4.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -63,7 +73,10 @@
           "version": "8.23.0-1",
           "classification": "REAL_ENTWARE_IPK",
           "publication_state": "NOT_PUBLISHED",
-          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a"
+          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/c574651cac742b5e291a001c7c246e3cdb98a580f210b8bd3874d8868b99be5a",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt"
         },
         {
           "sha256": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
@@ -71,8 +84,8 @@
           "asset_name": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
           "filename": "libcurl_8.23.0-1_mipsel-3.4.ipk",
           "category": "oss_package",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/mipselsf-k3.4/libcurl_8.23.0-1_mipsel-3.4.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -81,7 +94,10 @@
           "version": "8.23.0-1",
           "classification": "REAL_ENTWARE_IPK",
           "publication_state": "NOT_PUBLISHED",
-          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d"
+          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt"
         },
         {
           "sha256": "c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94",
@@ -89,8 +105,8 @@
           "asset_name": "c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94",
           "filename": "libcurl_8.15.0-2_synthetic_mipsel-3.4.ipk",
           "category": "test_fixture",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/mipselsf-k3.4/libcurl_8.23.0-1_mipsel-3.4.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -101,7 +117,12 @@
           "publication_state": "NOT_PUBLISHED",
           "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/c67002405bc43858b88e2a166b6f1eb029cfd6ea05f78da71df727ceff816f94",
           "derived_from_sha256": "d9388bd8c7f74178ed8615c2669f79ce16142de7096ae7a8c587f6a453dc592d",
-          "note": "Synthetic skew model, not published Entware 8.15.0-2; generated by lab/make_curl_skew_model.py."
+          "note": "Synthetic skew model, not published Entware 8.15.0-2; generated by lab/make_curl_skew_model.py.",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt",
+          "modification_notice_asset": "NOTICE-curl-fixtures.md",
+          "modification_summary": "Synthetic test fixture derived from real Entware libcurl 8.23.0-1: .dynstr symbol curl_multi_get_offt -> curl_multi_get_offu; control Version 8.23.0-1 -> 8.15.0-2; not an official curl/Entware release."
         },
         {
           "sha256": "fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc",
@@ -109,8 +130,8 @@
           "asset_name": "fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc",
           "filename": "curl_8.23.0-1_aarch64-3.10.ipk",
           "category": "oss_package",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/aarch64-k3.10/curl_8.23.0-1_aarch64-3.10.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -119,7 +140,10 @@
           "version": "8.23.0-1",
           "classification": "REAL_ENTWARE_IPK",
           "publication_state": "NOT_PUBLISHED",
-          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc"
+          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/fbba58f278945d75bb235e21121820eec5b1b1c84f9eae37b8c307e0f034cbbc",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt"
         },
         {
           "sha256": "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
@@ -127,8 +151,8 @@
           "asset_name": "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
           "filename": "libcurl_8.23.0-1_aarch64-3.10.ipk",
           "category": "oss_package",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/aarch64-k3.10/libcurl_8.23.0-1_aarch64-3.10.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -137,7 +161,10 @@
           "version": "8.23.0-1",
           "classification": "REAL_ENTWARE_IPK",
           "publication_state": "NOT_PUBLISHED",
-          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95"
+          "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt"
         },
         {
           "sha256": "c4232195a7bd26552c61252b7e89caa5b79a0e7f2f49f0a7dd3d42837b55b363",
@@ -145,8 +172,8 @@
           "asset_name": "c4232195a7bd26552c61252b7e89caa5b79a0e7f2f49f0a7dd3d42837b55b363",
           "filename": "libcurl_8.15.0-2_synthetic_aarch64-3.10.ipk",
           "category": "test_fixture",
-          "license": "MIT",
-          "license_evidence": "Entware control metadata License: MIT; https://curl.se/docs/copyright.html",
+          "license": "curl",
+          "license_evidence": "Official curl 8.23.0 COPYING (SPDX curl; MIT/X-inspired, not identical MIT); Entware control metadata License: MIT; P8-C6 license qualification.",
           "redistribution": "allowed",
           "source_url": "https://bin.entware.net/aarch64-k3.10/libcurl_8.23.0-1_aarch64-3.10.ipk",
           "evidence_url": "https://curl.se/docs/copyright.html",
@@ -157,9 +184,51 @@
           "publication_state": "NOT_PUBLISHED",
           "local_cas_path": "/home/leaderpc/MOSTech/workspaces/RE-MASS-07-P8-H/fixtures/p8-c4-cas/sha256/c4232195a7bd26552c61252b7e89caa5b79a0e7f2f49f0a7dd3d42837b55b363",
           "derived_from_sha256": "cdb5f65d1519d591f32fd03a3ab976a3d61d23603cf503692e97292f46f10e95",
-          "note": "Synthetic skew model, not published Entware 8.15.0-2; generated by lab/make_curl_skew_model.py."
+          "note": "Synthetic skew model, not published Entware 8.15.0-2; generated by lab/make_curl_skew_model.py.",
+          "license_spdx": "curl",
+          "package_control_license": "MIT",
+          "license_notice_asset": "COPYING.curl-8.23.0.txt",
+          "modification_notice_asset": "NOTICE-curl-fixtures.md",
+          "modification_summary": "Synthetic test fixture derived from real Entware libcurl 8.23.0-1: .dynstr symbol curl_multi_get_offt -> curl_multi_get_offu; control Version 8.23.0-1 -> 8.15.0-2; not an official curl/Entware release."
         }
       ]
     }
-  ]
+  ],
+  "license_qualification": {
+    "task_id": "RE-MASS-07-P8-C6",
+    "decision": "LICENSE_QUALIFIED",
+    "upstream_license": "curl (SPDX: curl; MIT/X-inspired, not identical MIT)",
+    "copyright_notice": "Copyright (c) 1996 - 2026, Daniel Stenberg, <daniel@haxx.se>, and many contributors, see the THANKS file.",
+    "official_license_url": "https://curl.se/docs/copyright.html",
+    "versioned_source_url": "https://curl.se/download/curl-8.23.0.tar.xz",
+    "versioned_source_sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+    "versioned_copying_sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681",
+    "entware_recipe_url": "https://github.com/Entware/entware-packages/blob/master/net/curl/Makefile",
+    "entware_recipe_blob_sha": "f65e14510423d482cb813b3328f3fcb31d067e7d",
+    "entware_recipe_master_commit": "61c88884db68d29dc0899e382dfc28985a35f078",
+    "entware_recipe_version_commit": "40415ff40e72e47b397369bb1f5e3fbef5047600",
+    "entware_recipe_pkg_version": "8.23.0-1",
+    "entware_recipe_pkg_hash_matches_official_tar_xz": true,
+    "build_provenance_note": "Official Entware recipe version/release/source hash and IPK control metadata agree; exact Entware build attestation/recipe commit is not embedded in IPK.",
+    "notices": [
+      {
+        "filename": "COPYING.curl-8.23.0.txt",
+        "path_in_candidate": "lab/reports/curl-libcurl-skew-20261225/COPYING.curl-8.23.0.txt",
+        "size": 1088,
+        "sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681",
+        "category": "license_notice",
+        "required_in_release": true
+      },
+      {
+        "filename": "NOTICE-curl-fixtures.md",
+        "path_in_candidate": "lab/reports/curl-libcurl-skew-20261225/NOTICE.md",
+        "size": 3353,
+        "sha256": "99fe2d1ba1405e0585a492fe5e18e17214e6c51c519b9751c0125ad59980c749",
+        "category": "license_notice",
+        "required_in_release": true
+      }
+    ],
+    "modified_synthetic_model_notice": "NOTICE-curl-fixtures.md documents symbol rename and 8.15.0-2 test-fixture version; curl license permits modification with copyright/permission notice and requires no source or patches.",
+    "included_components_note": "The six archives contain only curl binary or libcurl ELF plus symlink; separate dynamic dependencies are not included; Entware recipe itself is GPL-2.0 and not included."
+  }
 }
