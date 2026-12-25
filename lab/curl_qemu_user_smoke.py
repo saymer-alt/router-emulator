@@ -18,6 +18,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from lab.content_store import ContentStore
 from lab.make_curl_skew_model import build_model, sha256, _members
 
 DATA = {
@@ -56,6 +57,44 @@ def fetch(url, digest=None):
             if attempt == 0:
                 time.sleep(1)
     raise RuntimeError("feed fetch unavailable: " + url) from last_error
+
+
+def load_local_fixture(store, digest, label, expected_size=None):
+    """Load one SHA-256-pinned fixture from a verified local ContentStore."""
+    if not isinstance(store, ContentStore):
+        store = ContentStore(store)
+    state = store.inspect(digest, expected_size)
+    if not state["ok"]:
+        raise ValueError("local fixture unavailable or corrupted: %s (%s)"
+                         % (label, state["reason"]))
+    data = Path(state["path"]).read_bytes()
+    if sha256(data) != digest:
+        raise ValueError("local fixture changed during read: " + label)
+    if expected_size is not None and len(data) != expected_size:
+        raise ValueError("local fixture size changed during read: " + label)
+    return data
+
+
+def acquire_package(name, item, base, conf, store=None):
+    """Return a package from verified local CAS when pinned, else from feed."""
+    pin = conf.get(name)
+    if pin and item["SHA256sum"] != pin:
+        raise ValueError("feed drift for pinned package: " + name)
+    if store is not None and pin:
+        size = item.get("Size")
+        expected_size = int(size) if isinstance(size, str) and size.isdigit() else None
+        return load_local_fixture(store, pin, name, expected_size)
+    return fetch(base + item["Filename"], item["SHA256sum"])
+
+
+def acquire_model(arch, conf, libcurl_bytes, store=None):
+    """Return the approved model from local CAS or generate and verify it."""
+    if store is not None:
+        return load_local_fixture(store, conf["model"], "synthetic model")
+    model = build_model(libcurl_bytes, arch)
+    if sha256(model) != conf["model"]:
+        raise ValueError("generated model bytes drifted from proven real-IPK CI")
+    return model
 
 
 def package_index(raw, arch):
@@ -163,9 +202,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--arch", required=True, choices=tuple(DATA))
     ap.add_argument("--qemu", help="override QEMU user-mode executable")
+    ap.add_argument("--fixture-store",
+                    help="verified local CAS root containing approved curl/libcurl/model fixtures")
     args = ap.parse_args()
     conf = DATA[args.arch]
     qemu = args.qemu or conf["qemu"]
+    store = ContentStore(args.fixture_store) if args.fixture_store else None
     base = "https://bin.entware.net/" + conf["feed"] + "/"
     feed = fetch(base + "Packages.gz")
     index = package_index(feed, args.arch)
@@ -176,14 +218,13 @@ def main():
     for name in closure:
         item = index[name]
         pin = conf.get(name)
-        if pin and item["SHA256sum"] != pin:
-            raise ValueError("feed drift for pinned package: " + name)
-        packages[name] = fetch(base + item["Filename"], item["SHA256sum"])
+        packages[name] = acquire_package(name, item, base, conf, store)
+        suffix = " local_source=local-cas" if store is not None and pin else ""
         print("package=" + name + " version=" + item.get("Version", "?")
-              + " sha256=" + item["SHA256sum"], flush=True)
-    model = build_model(packages["libcurl"], args.arch)
-    if sha256(model) != conf["model"]:
-        raise ValueError("generated model bytes drifted from proven real-IPK CI")
+              + " sha256=" + item["SHA256sum"] + suffix, flush=True)
+    model = acquire_model(args.arch, conf, packages["libcurl"], store)
+    if store is not None:
+        print("model_sha256=" + sha256(model) + " local_source=local-cas", flush=True)
     with tempfile.TemporaryDirectory(prefix="entware-qemu-curl-") as temp:
         root = Path(temp)
         for name in closure:
