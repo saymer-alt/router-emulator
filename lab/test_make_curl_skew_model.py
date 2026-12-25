@@ -5,12 +5,12 @@ from unittest.mock import patch
 
 try:  # package mode (`python -m unittest lab.test_make_curl_skew_model`)
     from lab.make_curl_skew_model import (
-        _gz, _tar, _members, sha256, build_model,
+        _gz, _tar, _members, _strip_dot_slash, sha256, build_model,
         remove_dynamic_symbol, SOURCE_SHA256, MACHINE,
         OLD_SYMBOL, NEW_SYMBOL, TARGET_ELF)
 except ImportError:  # CI discover mode (`unittest discover -s lab ...`)
     from make_curl_skew_model import (
-        _gz, _tar, _members, sha256, build_model,
+        _gz, _tar, _members, _strip_dot_slash, sha256, build_model,
         remove_dynamic_symbol, SOURCE_SHA256, MACHINE,
         OLD_SYMBOL, NEW_SYMBOL, TARGET_ELF)
 import tarfile
@@ -71,6 +71,13 @@ def package(arch, symbol=OLD_SYMBOL):
 
 
 class ModelTests(unittest.TestCase):
+    def test_strip_dot_slash_python38_semantics(self):
+        self.assertEqual(_strip_dot_slash("./control"), "control")
+        self.assertEqual(_strip_dot_slash("control"), "control")
+        self.assertEqual(_strip_dot_slash("././x"), "./x")
+        self.assertEqual(_strip_dot_slash(".x"), ".x")
+        self.assertEqual(_strip_dot_slash("x/./y"), "x/./y")
+
     def test_both_abis_are_deterministic(self):
         for arch in SOURCE_SHA256:
             with self.subTest(arch=arch):

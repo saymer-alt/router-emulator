@@ -30,6 +30,10 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _strip_dot_slash(name):
+    return name[2:] if name.startswith("./") else name
+
+
 def _u(data, offset, fmt, endian):
     return struct.unpack_from(endian + fmt, data, offset)[0]
 
@@ -127,7 +131,7 @@ def _members(raw, label):
             members = []
             seen = set()
             for member in tar.getmembers():
-                name = member.name.removeprefix("./")
+                name = _strip_dot_slash(member.name)
                 if name in seen:
                     raise ValueError("duplicate archive member: " + name)
                 seen.add(name)
@@ -158,7 +162,7 @@ def build_model(real_ipk, arch):
     found = {"control.tar.gz": 0, "data.tar.gz": 0}
     rebuilt = []
     for member, body in outer:
-        name = member.name.removeprefix("./")
+        name = _strip_dot_slash(member.name)
         if name in found:
             found[name] += 1
             if not member.isfile() or body is None:
@@ -167,7 +171,7 @@ def build_model(real_ipk, arch):
             changed = 0
             newer = []
             for m, b in inner:
-                inner_name = m.name.removeprefix("./")
+                inner_name = _strip_dot_slash(m.name)
                 if name == "data.tar.gz" and inner_name == TARGET_ELF:
                     if not m.isfile() or b is None:
                         raise ValueError("libcurl ELF is not a regular file")

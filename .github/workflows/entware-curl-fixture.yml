@@ -94,10 +94,10 @@ jobs:
           cd "$work"
           PYTHONPATH="$GITHUB_WORKSPACE" python3 - <<'PY'
           from pathlib import Path
-          from lab.make_curl_skew_model import _members, TARGET_ELF, OLD_SYMBOL, NEW_SYMBOL
-          o = dict((m.name.removeprefix('./'), b) for m,b in _members(Path('model1.ipk').read_bytes(), 'model'))
-          c = dict((m.name.removeprefix('./'), b) for m,b in _members(o['control.tar.gz'], 'control'))
-          d = dict((m.name.removeprefix('./'), b) for m,b in _members(o['data.tar.gz'], 'data'))
+          from lab.make_curl_skew_model import _members, _strip_dot_slash, TARGET_ELF, OLD_SYMBOL, NEW_SYMBOL
+          o = dict((_strip_dot_slash(m.name), b) for m,b in _members(Path('model1.ipk').read_bytes(), 'model'))
+          c = dict((_strip_dot_slash(m.name), b) for m,b in _members(o['control.tar.gz'], 'control'))
+          d = dict((_strip_dot_slash(m.name), b) for m,b in _members(o['data.tar.gz'], 'data'))
           assert b'Version: 8.15.0-2' in c['control']
           assert OLD_SYMBOL not in d[TARGET_ELF]
           assert NEW_SYMBOL in d[TARGET_ELF]
