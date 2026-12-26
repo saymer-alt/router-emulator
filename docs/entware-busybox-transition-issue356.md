@@ -99,3 +99,27 @@ Future exact activation requires a separate authorization and all of: exact Fixt
 ### Host vs native runtime qualification
 
 Host qualification covers unit/regression tests, workflow/static validation and prerequisite gate behavior using mocks/synthetic fixtures only. Native AArch64 QEMU execution remains `NOT_TESTED` for this candidate; historical CI evidence remains historical evidence only. A green host suite, a successful prerequisite-handling job, or a non-running/skipped native job must never be presented as native runtime qualification PASS.
+
+## P8-H findings closure (2026-12-26)
+
+### F2 — CAS runtime integration limitation
+
+Existing `ContentStore` is used by the prerequisite gate, but the historical runtime path `fetch_verified()` is **not yet fully migrated to CAS**. The presence of exact fixtures in CAS alone does not establish native runtime readiness: the native scenario still has to consume an exact CAS-verified fixture source and pass the full prerequisite set to the runtime. Host tests, gate PASS, and the presence of fixtures must not be reported as native AArch64 runtime PASS.
+
+### F3 — Future runtime activation requirements
+
+The historical workflow is **not a fully qualified execution path**. Future activation requires all of: exact Fixture A and Fixture B available through SHA-256-verified storage; stage-specific historical bootstrap/lock for BusyBox `1.37.0-6` without changing the global `1.38.0-5` lock; historical KAS preflight compatibility; compatible guest assets; qualified AArch64 QEMU binary; compatible Python runtime; passing all prerequisites to the native runtime; connecting the runtime to the exact verified fixture source; and a separate authorized native AArch64 qualification. Until then, `FUTURE_RUNTIME_ACTIVATION=NOT_QUALIFIED`, and the existing gate/workflow must remain fail-closed (`BLOCKED` or `NOT_TESTED`, never a claimed runtime PASS).
+
+### F4 — GPL fixture publication
+
+Fixture A is recovered and preserved only in the existing local CAS and previous P8-G1 acceptance archive. Its publication readiness remains `BLOCKED_LICENSE_REVIEW` (see `docs/entware-busybox-fixture-license-assessment.md`). The binary package is not published to a release, is not committed to Git, and is not duplicated in the P8-G2 acceptance archive. Private repository status is not treated as an exemption from license obligations.
+
+### Status summary
+
+- `HISTORICAL_SCENARIO_PRESERVED=true`
+- `HOST_QUALIFICATION=PASS`
+- `EXACT_HISTORICAL_REPLAY=BLOCKED`
+- `NATIVE_AARCH64_RUNTIME=NOT_TESTED`
+- `FUTURE_RUNTIME_ACTIVATION=NOT_QUALIFIED`
+- `CURRENT_TRANSITION_RESEARCH=DEFERRED_NOT_IMPLEMENTED`
+- `FIXTURE_A_PUBLICATION_READINESS=BLOCKED_LICENSE_REVIEW`
