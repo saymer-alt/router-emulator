@@ -34,19 +34,23 @@ POSTINST_OLD_SHA = "cb8c496360d70ac7581941cc397cfb059cc1e683e521e8b63360b2fe9f36
 FOREIGN_GREP = "/opt/libexec/grep-gnu"
 
 
+def _strip_dot_slash(name):
+    return name[2:] if name.startswith("./") else name
+
+
 def verify_package(raw):
     if len(raw) > 1_500_000 or hashlib.sha256(raw).hexdigest() != PACKAGE_SHA:
         raise ValueError("pinned BusyBox IPK differs")
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as outer:
         compressed = next(
             (outer.extractfile(m).read() for m in outer.getmembers()
-             if m.isfile() and m.name.removeprefix("./") == "control.tar.gz"), None)
+             if m.isfile() and _strip_dot_slash(m.name) == "control.tar.gz"), None)
     if compressed is None:
         raise ValueError("IPK has no control.tar.gz")
     with tarfile.open(fileobj=io.BytesIO(compressed), mode="r:gz") as ctrl:
-        files = {m.name.removeprefix("./"): ctrl.extractfile(m).read()
+        files = {_strip_dot_slash(m.name): ctrl.extractfile(m).read()
                  for m in ctrl.getmembers() if m.isfile()
-                 and m.name.removeprefix("./") in ("control", "postinst")}
+                 and _strip_dot_slash(m.name) in ("control", "postinst")}
     control = files.get("control", b"")
     if b"Package: busybox\n" not in control or b"Version: 1.38.0-3\n" not in control:
         raise ValueError("unexpected package metadata")

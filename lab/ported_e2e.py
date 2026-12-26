@@ -255,6 +255,25 @@ def main():
         parser.error('Web stages require --web-bin for the pinned ARM64 binary')
     if args.stage == 'knvr' and not all((args.knvr_dir, args.knvr_ref, args.mediamtx)):
         parser.error('KNVR requires --knvr-dir, --knvr-ref and --mediamtx')
+    if args.stage == 'busybox-transition':
+        from lab.busybox_transition_gate import apply_to_evidence, check_prerequisites
+        from lab.content_store import ContentStore
+        store = ContentStore.from_env()
+        gate = check_prerequisites(
+            cas_root=store.root if store else None,
+            entware_lock_path=Path(__file__).with_name('entware.lock.json'),
+            kas_ref=args.kas_ref,
+            kas_preflight_path=Path(args.kas_dir) / 'kas-entware-preflight.sh',
+            guest_assets_dir=Path(args.nand_dir),
+            qemu_binary_path=Path(args.emulator_root) / 'qemu' / 'qemu-system-aarch64',
+        )
+        if not gate['ready']:
+            evidence = Evidence()
+            apply_to_evidence(evidence, gate)
+            evidence.write(args.report_dir)
+            print('ENTWARE BUSYBOX PREREQUISITE GATE: %s/%s'
+                  % (gate['gate_status'], gate['gate_reason']), flush=True)
+            return 1 if gate['gate_status'] == 'FAIL' else 0
     private = Path(args.private_dir).resolve()
     if private.exists():
         parser.error('private workspace must be new')

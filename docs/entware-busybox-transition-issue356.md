@@ -59,3 +59,43 @@ preflight's diagnostic text, incorrectly assuming it was sanitized. That
 echo is removed; arbitrary guest stdout/stderr is never exposed by this
 research controller. No accepted check is relaxed: exit 70 stays FAIL
 until the actual failing/unknown check is explained with evidence.
+
+## P8-G2 historical preservation, fail-closed prerequisites and future activation (2026-12-26)
+
+### Research question and historical fact boundary
+
+The historical research question is whether a real native AArch64 QEMU guest can reproduce the BusyBox `1.37.0-6 -> 1.38.0-3` transition and the `/opt/bin/sh` disappearance with real maintainer scripts inside a disposable Entware guest. Historical run **42244661660** recorded `ENTWARE_BUSYBOX_TRANSITION=PASS/native_sh_disappearance_reproduced`: real local-IPK opkg upgrade **PASS**, pinned-old-postinst recovery **PASS**, and separately an actual interrupted opkg transaction **NOT_TESTED**. KAS release gates were not qualified by that research; they remain BLOCKED/NOT_TESTED according to their own contracts. Historical PASS is historical evidence and is not automatically a current candidate native AArch64 runtime PASS.
+
+### Exact fixture identities and preservation state
+
+- **Fixture A (recovered exact):** `busybox_1.37.0-6_aarch64-3.10.ipk`, size `332233`, SHA-256 `881b06cecc1c8c6b4a0658d551c2230034ea0a21354fab89ddbce744f3d51e24`; recovered from `https://bin.entware.net/aarch64-k3.10/archive/busybox_1.37.0-6_aarch64-3.10.ipk`. Old `prerm` and `postinst` digests match historical expected values. It is preserved in the existing local workspace CAS at `fixtures/p8-c4-cas/sha256/88/881b06cecc1c8c6b4a0658d551c2230034ea0a21354fab89ddbce744f3d51e24` and in the P8-G1 acceptance archive; it is not committed to Git and is not published.
+- **Fixture B (exact unavailable):** expected `busybox_1.38.0-3_aarch64-3.10.ipk`, SHA-256 `4d69a41404abd5df0aaf55633331d43e28b90b4446ca5b53ae987a9f04b5a381`; original `test.entware.net` URL returned 404. The archive variant with the same version has SHA-256 `3c3e4322386768c5b7674db9e43dfd6765b90fc1ae5fadb6705b4ed32e38c5b1` and is classified `SAME_VERSION_DIFFERENT_CONTENT`; it is never substituted for Fixture B.
+- Historical research search was bounded and completed in P8-G1; this P8-G2 stage does not repeat fixture search or modify pins.
+
+### Why exact historical replay is currently blocked
+
+Current main `lab/entware.lock.json` pins BusyBox `1.38.0-5`, while the historical scenario expects a stage-specific `1.37.0-6` baseline; the global lock is intentionally unchanged. Both exact Fixture A and Fixture B, a compatible historical baseline/bootstrap, a compatible historical KAS preflight (`ca63bad7c3971d24fb674e8e44ccc3b4f570b106`), guest assets and QEMU/Python prerequisites must be present before a native QEMU start. Because Fixture B exact is unavailable and the current lock differs, exact replay remains **BLOCKED_FIXTURE_B_UNAVAILABLE** / **RUNTIME_READINESS: BLOCKED_HISTORICAL_FIXTURE_UNAVAILABLE**.
+
+### Prerequisite gate and workflow behavior
+
+`lab/busybox_transition_gate.py` performs fail-closed prerequisite checks using existing `lab.gates.Evidence` status/reason labels and the existing `ContentStore`:
+
+- missing Fixture A/B -> `BLOCKED / historical_fixture_unavailable`;
+- digest/metadata integrity mismatch, including same-version different-content -> `FAIL / native_file_digest_invalid` (never hidden as BLOCKED);
+- wrong historical baseline or incompatible KAS preflight ref -> `BLOCKED / historical_baseline_unavailable`;
+- missing KAS preflight file, guest assets, QEMU binary or Python <3.8 -> `BLOCKED / prerequisite_blocked`;
+- all prerequisites present -> gate returns ready, while runtime check remains `NOT_TESTED / unattempted` and no runtime PASS is claimed.
+
+`lab/ported_e2e.py` invokes this gate for `--stage busybox-transition` before creating/copying guest state or starting QEMU. `.github/workflows/entware-busybox-native.yml` is opt-in (`workflow_dispatch`) only: an early lightweight `prerequisite-gate` job runs first, uploads machine-readable evidence even when BLOCKED, and the expensive reusable native job runs only when gate output `ready == 'true'`. Ordinary KAS workflows remain unchanged. Host qualification tests do not constitute native AArch64 runtime qualification; current candidate native runtime remains `NOT_TESTED_CURRENT_CANDIDATE`.
+
+### Future activation requirements
+
+Future exact activation requires a separate authorization and all of: exact Fixture A and Fixture B in the local CAS/store with SHA-256 validation, a stage-specific historical bootstrap/lock matching BusyBox `1.37.0-6` (without changing the global lock), compatible historical KAS preflight ref/file, required guest assets and qualified QEMU AArch64 binary, compatible Python runtime, and explicit OWNER/coordinator GO. The existing gate and workflow are designed to remain BLOCKED without them; no mutable-feed fallback or same-version substitution is permitted.
+
+### Deferred future research item
+
+`NATIVE_AARCH64_BUSYBOX_CURRENT_TRANSITION_1_37_0_6_TO_1_38_0_5` — `DEFERRED_NOT_IMPLEMENTED`. Any study of a current transition against the current locked baseline is a separate bounded research design, not an equivalent replay of the historical `1.38.0-3` scenario; no remote issue was created.
+
+### Host vs native runtime qualification
+
+Host qualification covers unit/regression tests, workflow/static validation and prerequisite gate behavior using mocks/synthetic fixtures only. Native AArch64 QEMU execution remains `NOT_TESTED` for this candidate; historical CI evidence remains historical evidence only. A green host suite, a successful prerequisite-handling job, or a non-running/skipped native job must never be presented as native runtime qualification PASS.
