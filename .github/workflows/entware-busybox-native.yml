@@ -1,0 +1,47 @@
+name: Entware BusyBox native transition research (non-release)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prerequisite-gate:
+    name: Historical BusyBox prerequisites (fail-closed)
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+      gate_status: ${{ steps.gate.outputs.gate_status }}
+      gate_reason: ${{ steps.gate.outputs.gate_reason }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact historical prerequisites before any QEMU run
+        id: gate
+        env:
+          LAB_DEPENDENCY_STORE: ${{ vars.LAB_DEPENDENCY_STORE }}
+        run: |
+          python3 -m lab.busybox_transition_gate \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --kas-ref ca63bad7c3971d24fb674e8e44ccc3b4f570b106 \
+            --report-dir "$RUNNER_TEMP/busybox-transition-gate" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Upload prerequisite gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entware-busybox-native-prerequisite-gate
+          path: ${{ runner.temp }}/busybox-transition-gate
+          if-no-files-found: error
+
+  native-busybox:
+    name: Disposable QEMU BusyBox 1.37 to 1.38
+    needs: prerequisite-gate
+    if: ${{ needs.prerequisite-gate.outputs.ready == 'true' }}
+    uses: ./.github/workflows/ported-entware-kas.yml
+    with:
+      emulator_ref: ${{ github.sha }}
+      # Fixed known KAS source containing read-only Entware preflight
+      # (keenetic-auto-setup#421, incl. Entware user/auto opkg-view wording).
+      kas_ref: ca63bad7c3971d24fb674e8e44ccc3b4f570b106
+      stage: busybox-transition
